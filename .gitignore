@@ -20,3 +20,12 @@ cache/
 # Editor / OS noise
 .DS_Store
 Thumbs.db
+
+# Notebook, test and editable-install artifacts
+.ipynb_checkpoints/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/

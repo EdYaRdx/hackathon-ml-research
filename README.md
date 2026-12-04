@@ -1,88 +1,99 @@
 # Hackathon ML Research
 
-Исследовательский учебный проект о связи характеристик хакатонных проектов с результатами. Завершены аудит данных, EDA, ретроспективный metadata baseline и его независимый review; объективное оценивание проектов не является целью.
+Индивидуальная курсовая работа студента второго курса прикладной математики по дисциплине «Технологии программирования» и учебный pet-проект для изучения ML. Исследуется связь характеристик хакатонных проектов с результатами соревнований. Каждый этап должен давать самостоятельный результат и позволять объяснить код, метод и ограничения.
 
-**Статус:** Data Audit, EDA, Technology ML Baseline и Independent Review завершены.
+## Исследовательские вопросы
 
-## Исследовательская гипотеза
+1. Как устроены исходные данные и какие ограничения есть у меток и материалов проектов?
+2. Есть ли в технологических метаданных информация, связанная с победой, сверх простого baseline?
+3. Добавят ли структурные характеристики кода информацию к метаданным на одной и той же выборке?
 
-Проверить, добавляют ли структурные характеристики репозитория информацию к простым метаданным проекта при анализе связи с победой на хакатоне. Это наблюдательное исследование: оно не определяет «объективного победителя» и не устанавливает причинность.
+Третий вопрос пока не проверен. Статический анализ и возможные семантические/NLP/LLM-признаки — дальнейшие направления, а не реализованные возможности. Итоговый набор алгоритмов не фиксируется заранее: изменения проверяются экспериментально относительно текущего baseline.
 
-## Источник и обработка
+## Данные и выполненная работа
 
-Используется [twangodev/devpost-hacks на Hugging Face](https://huggingface.co/datasets/twangodev/devpost-hacks), закреплённая revision `3cb29f15841c7b61fd78a20ff12127e0846dc227` (последнее изменение по HF API: 2026-04-28). Скрипт получает JSON-строки с HF Dataset Viewer API и сохраняет локальную копию в `data/raw/`.
+Источник — [twangodev/devpost-hacks](https://huggingface.co/datasets/twangodev/devpost-hacks), revision `3cb29f15841c7b61fd78a20ff12127e0846dc227`. Локальный JSONL хранится отдельно от кода в игнорируемом `data/raw/`. Исходные тексты и индивидуальные строки не публикуются: у материалов нет единой лицензии.
 
-Сырые записи и встроенные README не публикуются: у исходных материалов нет единой лицензии. В репозитории остаются только код аудита, агрегированная таблица и отчёт.
+| Этап | Подтверждённый результат | Подробности |
+|---|---|---|
+| Аудит | 2 222 уникальных проекта, 9 событий; 61 проект HackTech 2026 исключён из target из-за неизвестного исхода при сборе | [Отчёт](reports/data_audit_report.md) |
+| EDA | 2 161 известный исход: 363 winner и 1 798 non-winner; 8 событий; подвыборка GitHub + пригодный README — 1 309 проектов | [Отчёт](reports/data_quality_eda_report.md) |
+| Technology baseline | DummyClassifier и LogisticRegression; leave-one-hackathon-out; macro AP **0,178 → 0,243**, AP выше у LR в 8/8 folds | [Отчёт](reports/technology_baseline_report.md), [CSV](results/baseline/technology_baseline_results.csv) |
+| Независимое review | PASS WITH FINDINGS: оговорки к pooled AP и обобщению результатов; план самостоятельной NumPy-реализации | [Review](reports/baseline_review.md) |
 
-## Результаты Data Audit
+При пороге 0,5 LR находит **17 из 363** победителей: pooled recall 0,047, F1 0,079. Улучшение ранжирования не означает высокое качество выбора победителей. В полном snapshot есть 1 358 записей README, из них 1 354 пригодны по фильтру repo + непустой content: у четырёх записей нет непустого содержимого. Точное правило подсчёта в карточке источника неизвестно.
 
-- В закреплённой версии: **2 222 строки**, **2 222 уникальных `project_id`**, **9 хакатонов**; точных дубликатов строк не найдено.
-- В карточке источника указано 363 победителя. Аудит исключает 61 запись HackTech 2026: результаты не были опубликованы на момент сбора. После исключения остаются **363 winner и 1 798 non-winner** в восьми событиях с обоими классами.
-- В audit snapshot обнаружены README у **1 354 проектов**; карточка датасета указывает 1 358. Причина расхождения в четыре строки неизвестна.
-- Четыре ограниченные попытки сверить метки на страницах Devpost получили HTTP 403. Независимая проверка разметки не подтверждена.
-- Метки и тексты не имеют достаточных временных отметок для доказательства, что все возможные признаки существовали до объявления результатов.
+## Архитектура и учебная работа
 
-Подробные распределения классов, GitHub-ссылок, README, пропусков и leakage-индикаторов приведены в [`reports/data_audit_report.md`](reports/data_audit_report.md) и [`results/audit/data_audit_summary.csv`](results/audit/data_audit_summary.csv).
+```text
+scripts/       загрузка snapshot, аудит и EDA
+src/hackathon_ml/
+  data/        чтение snapshot, исходы и валидация baseline-входов
+  features/    нормализация и train-only кодирование технологий
+  evaluation/  разбиение по событию и метрики
+experiments/   обучение существующих моделей и формирование результатов
+notebooks/     разбор опубликованных агрегатов и самостоятельные задания
+tests/         небольшие синтетические проверки без сети и датасета
+reports/       подробные исторические отчёты
+results/       публикуемые агрегаты и графики
+data/          только локальные данные и кэши (не в Git)
+```
+
+Обучение остаётся в эксперименте; собственных моделей пока нет, поэтому пустой модуль `models/` не создан. [Архитектура](docs/architecture.md) описывает границы, связь с лекциями и проверку рефакторинга. [Roadmap](docs/roadmap.md) содержит прогресс, порядок учебных итераций и отдельный этап исследования Graphify.
+
+Ноутбуки:
+
+- [01 — Данные и EDA](notebooks/01_data_analysis.ipynb): реальные агрегаты, распределения и ограничения.
+- [02 — ML baseline](notebooks/02_ml_baseline.ipynb): признаки, разбиения, метрики и результаты.
+- [03 — Логистическая регрессия](notebooks/03_logistic_regression.ipynb): задания для самостоятельной NumPy-реализации, без готового алгоритма.
+
+Первые два содержат выполненные ячейки и графики; работают без `data/` и без HTTP-запросов. Они показывают сохранённые результаты, а не переобучают модели.
+
+## Окружение: Windows, VS Code и Jupyter
+
+Для полного учебного окружения используйте **Python 3.12**. Версии ML сохранены в `requirements-ml.txt`; `requirements-dev.txt` подключает их и добавляет Jupyter kernel, Matplotlib, выполнение ноутбуков и pytest. Пакет устанавливается editable, без копирования исходников и без `sys.path` в ноутбуках.
+
+Из корня нового клона, PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -e .
+```
+
+В текущем локальном окружении используется `uv`, а `pip` внутри `.venv` отсутствует. Для установки/обновления этого окружения:
+
+```powershell
+uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt -e .
+uv pip check --python .venv\Scripts\python.exe
+```
+
+При создании окружения через uv: `uv venv .venv --python 3.12` (только если `.venv` ещё нет). В VS Code откройте корень репозитория, установите расширения Microsoft **Python** и **Jupyter**, выберите `.venv\Scripts\python.exe` через **Python: Select Interpreter**, затем тот же Python Environment в **Select Kernel** ноутбука. Глобальная регистрация kernel не нужна. Запустите **Run All** в 01 и 02; в 03 заполняйте задания последовательно.
 
 ## Воспроизведение
 
-Требуется Python 3.10+; используются только модули стандартной библиотеки, дополнительные зависимости не нужны.
+После установки пакета прежние команды сохраняются. Аудит и EDA используют стандартную библиотеку и модуль `hackathon_ml.data.snapshot` (сам по себе без сторонних зависимостей; Python 3.10+).
 
-```bash
-python scripts/data_audit.py
+```powershell
+# Существующий кэш переиспользуется; если его нет, аудит загрузит snapshot.
+.\.venv\Scripts\python.exe scripts/data_audit.py --no-devpost-check
+.\.venv\Scripts\python.exe scripts/data_quality_eda.py --skip-link-checks
+.\.venv\Scripts\python.exe experiments/technology_baseline.py
 ```
 
-При первом запуске скрипт загружает все строки закреплённой revision в `data/raw/`, затем использует локальный кэш. Он также делает не более четырёх однократных запросов к Devpost для ограниченной проверки меток; при повторном запуске результаты проверки берутся из локального кэша. Запросы не обходят ограничения доступа.
+Эти команды пересоздают соответствующие отчёты и таблицы. Для проверки baseline с локальными данными без перезаписи исторических артефактов:
 
-Чтобы перескачать закреплённые строки:
-
-```bash
-python scripts/data_audit.py --refresh
+```powershell
+$baselineRun = Join-Path $env:TEMP ("hackathon-baseline-" + [guid]::NewGuid())
+.\.venv\Scripts\python.exe experiments/technology_baseline.py --output-dir $baselineRun
+.\.venv\Scripts\python.exe scripts/check_baseline_reproducibility.py
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Чтобы пропустить запросы к Devpost:
+Проверка воспроизводимости сама использует временный каталог и требует локальных `data/raw/` и `data/processed/analytical_projects.csv`. Тесты и демонстрационные ноутбуки их не требуют. Без `--no-devpost-check` аудит может сделать до четырёх запросов Devpost; EDA без `--skip-link-checks` — ограниченную проверку ссылок. Массовое скачивание репозиториев не выполняется.
 
-```bash
-python scripts/data_audit.py --no-devpost-check
-```
+## Ограничения и дальнейшее развитие
 
-Скрипт формирует `reports/data_audit_report.md` и `results/audit/data_audit_summary.csv`. Локальный каталог `data/` исключён из Git.
+Исследование ретроспективное: timestamps признаков отсутствуют, доступность `built_with` до судейства не подтверждена. Проверка меток Devpost получила HTTP 403. Восемь событий, включая три года TreeHacks, не дают оснований обобщать метрики на будущие хакатоны. Основная сводка ранжирования — macro AP; pooled AP объединяет scores разных моделей и имеет дополнительное ограничение сопоставимости шкал. Ассоциации и коэффициенты не доказывают причинность или «объективное качество» проекта.
 
-## EDA и Technology ML Baseline
-
-**EDA — completed.** Отчёт: [`reports/data_quality_eda_report.md`](reports/data_quality_eda_report.md). Графики: [`eda_event_winner_share.svg`](results/eda/eda_event_winner_share.svg), [`eda_top_technologies.svg`](results/eda/eda_top_technologies.svg), [`eda_text_lengths.svg`](results/eda/eda_text_lengths.svg), [`eda_link_coverage.svg`](results/eda/eda_link_coverage.svg); агрегаты и feature inventory находятся в `results/eda/`. Исходные тексты, URL-проверки и построчная аналитическая таблица остаются в игнорируемом `data/`.
-
-**Technology ML Baseline — completed.** Сравнение `DummyClassifier(strategy="prior")` и `LogisticRegression` по восьми leave-one-hackathon-out folds: **2 161 проект**, **macro AP 0,243 против 0,178**; у LogisticRegression **recall 0,047 при пороге 0,5**. Детали: [`reports/technology_baseline_report.md`](reports/technology_baseline_report.md), [результаты по folds](results/baseline/technology_baseline_results.csv), [коэффициенты](results/baseline/technology_baseline_coefficients.csv), [сводка технологий](results/baseline/technology_tag_summary.csv).
-
-**Independent Review — completed.** Read-only аудит и план самостоятельной NumPy-реализации: [`reports/baseline_review.md`](reports/baseline_review.md). Подтверждённых ошибок текущих метрик не найдено; pooled AP отмечен как описательная сводка из-за объединения scores отдельных fold-моделей.
-
-## Воспроизведение EDA и baseline
-
-При отсутствии локального кэша получить закреплённый snapshot и пропустить Devpost-запросы:
-
-```bash
-python scripts/data_audit.py --no-devpost-check
-```
-
-EDA использует Python 3.10+ и стандартную библиотеку; эта команда создаёт локальную аналитическую таблицу для baseline и публикуемые агрегаты. Чтобы не отправлять HTTP-запросы при повторе:
-
-```bash
-python scripts/data_quality_eda.py --skip-link-checks
-```
-
-Baseline требует Python 3.12 и версии NumPy, pandas и scikit-learn из [`requirements-ml.txt`](requirements-ml.txt):
-
-```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\python.exe -m pip install -r requirements-ml.txt
-.venv\Scripts\python.exe experiments/technology_baseline.py
-# macOS/Linux: используйте .venv/bin/python вместо .venv\Scripts\python.exe
-```
-
-Исходный датасет, кэши и индивидуальные строки не публикуются; каталог `data/` исключён из Git.
-
-
-## Итог и ограничения
-
-Это ретроспективное исследование snapshot, а не подтверждённый прогноз победителей до судейства. Историческая доступность `built_with` не подтверждена; независимая проверка меток Devpost не состоялась из-за HTTP 403. В оценке только **8 событий**, поэтому результат нельзя обобщать на новые хакатоны. AP выше у LogisticRegression во всех восьми folds, но recall при фиксированном пороге низкий; причинные выводы не делаются.
+Ближайшая работа — самостоятельно разобрать baseline и реализовать логистическую регрессию в NumPy с проверкой градиентов. Затем возможны измерение производительности, исследование Graphify/AST и небольшой структурный пилот. Сравнение новых признаков проводится на одинаковой подвыборке и разбиениях; семантические и LLM-подходы рассматриваются только после проверки целесообразности.

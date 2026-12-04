@@ -6,9 +6,9 @@ analytical table. It never downloads data, repository contents, or external URLs
 """
 from __future__ import annotations
 
+import argparse
 import csv
 import json
-import re
 import warnings
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -18,11 +18,14 @@ import numpy as np
 import pandas as pd
 import sklearn
 from sklearn.dummy import DummyClassifier
-from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score
-from sklearn.preprocessing import MultiLabelBinarizer, StandardScaler
 from sklearn.linear_model import LogisticRegression
 
-REVISION = "3cb29f15841c7b61fd78a20ff12127e0846dc227"
+from hackathon_ml.data.snapshot import REVISION
+from hackathon_ml.data.baseline import EXPECTED_ROWS, EXPECTED_WINNERS, load_data as load_baseline_data
+from hackathon_ml.features.technology import normalize_and_screen_tags, encode_technology_fold
+from hackathon_ml.evaluation.splits import split_event
+from hackathon_ml.evaluation.metrics import classification_metrics
+
 ROOT = Path(__file__).resolve().parents[1]
 PINNED_JSONL = ROOT / "data" / "raw" / f"devpost-hacks-{REVISION}.jsonl"
 ANALYTICAL_CSV = ROOT / "data" / "processed" / "analytical_projects.csv"
@@ -32,17 +35,6 @@ TAG_SUMMARY_CSV = ROOT / "results" / "baseline" / "technology_tag_summary.csv"
 TAG_SCREEN_CSV = ROOT / "results" / "baseline" / "technology_tag_screening.csv"
 ERRORS_CSV = ROOT / "data" / "processed" / "technology_baseline_errors.csv"
 REPORT_MD = ROOT / "reports" / "technology_baseline_report.md"
-EXPECTED_ROWS = 2161
-EXPECTED_WINNERS = 363
-UNPUBLISHED_EVENT = "hacktech-by-caltech-2026"
-
-# These terms are not technologies in this task; treat them as possible direct
-# outcome labels and exclude matching tags from both the indicator features and count.
-OUTCOME_LIKE = re.compile(
-    r"(?<![a-z0-9])(?:winner|winning|won|award(?:ed|s)?|prize(?:s)?|finalist|"
-    r"champion(?:s|ship)?|victory|first[\s_-]+place|second[\s_-]+place|third[\s_-]+place)(?![a-z0-9])",
-    flags=re.IGNORECASE,
-)
 
 
 def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
@@ -54,83 +46,9 @@ def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
         writer.writerows(rows)
 
 
-def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], int, int]:
-    """Normalize tags, discard punctuation-only noise, and screen outcome labels."""
-    if not isinstance(value, list):
-        return (), (), 0, 0
-    normalized = set()
-    non_string = 0
-    punctuation_only = 0
-    for item in value:
-        if not isinstance(item, str):
-            non_string += 1
-            continue
-        tag = item.strip().casefold()
-        if not tag:
-            continue
-        if not any(character.isalnum() for character in tag):
-            punctuation_only += 1
-            continue
-        normalized.add(tag)
-    suspicious = tuple(sorted(tag for tag in normalized if OUTCOME_LIKE.search(tag)))
-    technologies = tuple(sorted(tag for tag in normalized if tag not in suspicious))
-    return technologies, suspicious, non_string, punctuation_only
-
-
 def load_data() -> tuple[pd.DataFrame, dict]:
-    """Join cached built_with values to the prepared, labeled analytical table."""
-    if not PINNED_JSONL.is_file():
-        raise FileNotFoundError(f"Pinned cache not found: {PINNED_JSONL}; run the Data Audit first")
-    if not ANALYTICAL_CSV.is_file():
-        raise FileNotFoundError(f"Prepared analytical table not found: {ANALYTICAL_CSV}; run Data Quality EDA first")
-
-    # The cache contains U+2028/U+2029 inside JSON text in some records. Split
-    # only on the physical newline, just as data_audit.py does.
-    source_records = [json.loads(line) for line in PINNED_JSONL.read_text(encoding="utf-8").split("\n") if line]
-    if len(source_records) != 2222:
-        raise RuntimeError(f"Pinned cache has {len(source_records)} rows; expected 2222")
-    source_ids = [str(row.get("project_id") or "") for row in source_records]
-    if any(not project_id for project_id in source_ids) or len(source_ids) != len(set(source_ids)):
-        raise RuntimeError("Pinned cache must have unique, non-empty project_id values")
-
-    analytical = pd.read_csv(ANALYTICAL_CSV, dtype={"project_id": "string"})
-    if len(analytical) != EXPECTED_ROWS:
-        raise RuntimeError(f"Prepared table has {len(analytical)} rows; expected {EXPECTED_ROWS}")
-    if analytical["project_id"].isna().any() or analytical["project_id"].duplicated().any():
-        raise RuntimeError("Prepared table must have one non-empty row per project_id")
-    if UNPUBLISHED_EVENT in set(analytical["hackathon"].astype(str)):
-        raise RuntimeError("Unpublished HackTech 2026 must not enter the labeled table")
-
-    # Parse only the requested technology list from the source; do not carry
-    # descriptions, README, result text, URLs, or other fields into the experiment.
-    source_features = pd.DataFrame([
-        {"project_id": str(row.get("project_id") or ""), "built_with": row.get("built_with")}
-        for row in source_records
-    ])
-    data = analytical.merge(source_features, on="project_id", how="left", validate="one_to_one")
-    if data["built_with"].isna().all():
-        raise RuntimeError("No built_with values joined to the analytical projects")
-
-    known_outcomes = data["outcome"].map({"winner": 1, "non_winner": 0})
-    if known_outcomes.isna().any():
-        raise RuntimeError("Analytical table contains an unexpected outcome value")
-    data["is_winner"] = known_outcomes.astype("int8")
-    if int(data["is_winner"].sum()) != EXPECTED_WINNERS:
-        raise RuntimeError(f"Expected {EXPECTED_WINNERS} winners; got {int(data['is_winner'].sum())}")
-    if set(data["is_winner"].unique()) != {0, 1}:
-        raise RuntimeError("The labeled dataset must contain both classes")
-
-    tag_rows = [normalize_and_screen_tags(value) for value in data["built_with"]]
-    data["technology_tags"] = [item[0] for item in tag_rows]
-    data["outcome_like_tags"] = [item[1] for item in tag_rows]
-    data["non_string_tag_entries"] = [item[2] for item in tag_rows]
-    data["punctuation_only_tag_entries"] = [item[3] for item in tag_rows]
-    data["technology_count"] = data["technology_tags"].map(len).astype("int32")
-
-    # No identifier, event name, results text, or output-derived field is in X.
-    if len(data) != EXPECTED_ROWS or data["project_id"].nunique() != EXPECTED_ROWS:
-        raise RuntimeError("The joined experiment table is not one row per prepared project")
-    return data, {"source_rows": len(source_records), "project_rows": len(data)}
+    """Preserve the original experiment entry point and local input paths."""
+    return load_baseline_data(PINNED_JSONL, ANALYTICAL_CSV)
 
 
 def summarize_tags(data: pd.DataFrame) -> tuple[list[dict], list[dict], dict]:
@@ -190,48 +108,11 @@ def summarize_tags(data: pd.DataFrame) -> tuple[list[dict], list[dict], dict]:
     return tag_summary, screen_summary, stats
 
 
-def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, p_winner: np.ndarray) -> dict:
-    """Use the fixed 0.5 class threshold; AP uses continuous winner scores."""
-    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
-    return {
-        "precision": precision_score(y_true, y_pred, zero_division=0),
-        "recall": recall_score(y_true, y_pred, zero_division=0),
-        "f1": f1_score(y_true, y_pred, zero_division=0),
-        "average_precision": average_precision_score(y_true, p_winner),
-        "true_positive": int(tp), "false_positive": int(fp),
-        "true_negative": int(tn), "false_negative": int(fn),
-    }
-
-
 def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[dict],
                  error_rows: list[dict], prediction_rows: list[dict], warning_rows: list[dict]) -> list[dict]:
     """Fit preprocessing and two fixed models using only the other events."""
-    train = data.loc[data["hackathon"] != heldout_event].reset_index(drop=True)
-    test = data.loc[data["hackathon"] == heldout_event].reset_index(drop=True)
-    if len(test) == 0 or set(test["is_winner"].unique()) != {0, 1}:
-        raise RuntimeError(f"Held-out event {heldout_event!r} must contain both classes")
-    if set(train["is_winner"].unique()) != {0, 1}:
-        raise RuntimeError(f"Training data without {heldout_event!r} must contain both classes")
-
-    # Fit the indicator vocabulary on train only. A technology unseen in train
-    # is omitted from test indicators, never added by looking at the test event.
-    encoder = MultiLabelBinarizer()
-    x_train_tags = encoder.fit_transform(train["technology_tags"])
-    training_vocabulary = set(encoder.classes_)
-    test_tags_seen_in_train = [
-        tuple(tag for tag in tags if tag in training_vocabulary)
-        for tags in test["technology_tags"]
-    ]
-    x_test_tags = encoder.transform(test_tags_seen_in_train)
-    unseen_counts = [sum(tag not in training_vocabulary for tag in tags) for tags in test["technology_tags"]]
-
-    # Standardize only the numeric count, fitting mean and standard deviation
-    # on train. The technology indicators remain binary 0/1 columns.
-    count_scaler = StandardScaler()
-    x_train_count = count_scaler.fit_transform(train[["technology_count"]])
-    x_test_count = count_scaler.transform(test[["technology_count"]])
-    x_train = np.column_stack((x_train_tags, x_train_count))
-    x_test = np.column_stack((x_test_tags, x_test_count))
+    train, test = split_event(data, heldout_event)
+    x_train, x_test, encoder, unseen_counts = encode_technology_fold(train, test)
     y_train = train["is_winner"].to_numpy(dtype="int8")
     y_test = test["is_winner"].to_numpy(dtype="int8")
 
@@ -518,7 +399,7 @@ LogisticRegression превзошла Dummy по F1 в **{lr_f1_better}/8** even
 - `built_with` был взят из текущего snapshot. Его доступность до окончания события **не подтверждена**. Результаты — только связь/классификация по snapshot, не pre-event prediction.
 - Метки не прошли независимую ручную/Devpost верификацию: предыдущие четыре spot-check получили HTTP 403. Это ограничение качества target.
 - Нет гиперпараметрического поиска, threshold tuning, class weighting, отбора признаков по test, repository features, текста, LLM или внешних API.
-- Pooled scores и macro scores отвечают на разные вопросы: pooled весит проекты, macro — события. Ни один не устраняет малое число независимых групп.
+- Macro AP усредняет event-метрики и является основной сводкой. Pooled AP объединяет scores восьми независимо обученных моделей с потенциально несопоставимыми шкалами; это только описательная величина. Ни одна сводка не устраняет малое число групп.
 
 ## Воспроизведение
 
@@ -526,7 +407,7 @@ Python 3.12; версии и только прямые зависимости: [
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt
+uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt -e .
 .venv/Scripts/python.exe experiments/technology_baseline.py
 ```
 
@@ -536,7 +417,25 @@ uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt
 '''
 
 
+def configure_outputs(output_dir: Path) -> None:
+    """Write a complete rerun under another root, leaving historical files intact."""
+    global RESULTS_CSV, COEFFICIENTS_CSV, TAG_SUMMARY_CSV, TAG_SCREEN_CSV, ERRORS_CSV, REPORT_MD
+    baseline = output_dir / "results" / "baseline"
+    RESULTS_CSV = baseline / RESULTS_CSV.name
+    COEFFICIENTS_CSV = baseline / COEFFICIENTS_CSV.name
+    TAG_SUMMARY_CSV = baseline / TAG_SUMMARY_CSV.name
+    TAG_SCREEN_CSV = baseline / TAG_SCREEN_CSV.name
+    ERRORS_CSV = output_dir / "data" / "processed" / ERRORS_CSV.name
+    REPORT_MD = output_dir / "reports" / REPORT_MD.name
+    REPORT_MD.parent.mkdir(parents=True, exist_ok=True)
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, help="write results/report/local errors under this directory instead of the repository")
+    args = parser.parse_args()
+    if args.output_dir is not None:
+        configure_outputs(args.output_dir.resolve())
     data, source_info = load_data()
     tag_summary, tag_screen, tag_stats = summarize_tags(data)
     write_csv(TAG_SUMMARY_CSV, tag_summary,

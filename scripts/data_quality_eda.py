@@ -23,7 +23,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-REVISION = "3cb29f15841c7b61fd78a20ff12127e0846dc227"
+from hackathon_ml.data.snapshot import REVISION, EXPECTED_SOURCE_ROWS, UNPUBLISHED_EVENTS, known_outcome, read_jsonl
+
 DATASET_URL = "https://huggingface.co/datasets/twangodev/devpost-hacks"
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "data" / "raw" / f"devpost-hacks-{REVISION}.jsonl"
@@ -32,8 +33,6 @@ OUT = ROOT / "data" / "processed"
 EDA_RESULTS = ROOT / "results" / "eda"
 LINK_SUMMARY_CSV = EDA_RESULTS / "eda_link_check_summary.csv"
 REPORT_PATH = ROOT / "reports" / "data_quality_eda_report.md"
-EXPECTED_SOURCE_ROWS = 2222
-UNPUBLISHED_EVENTS = {"hacktech-by-caltech-2026"}
 MAX_SAMPLE_PROJECTS = 100
 SAMPLE_PER_CLASS_EVENT = 1  # 8 eligible events × 2 classes = at most 16 projects
 REQUEST_DELAY_SECONDS = 1.0
@@ -42,20 +41,11 @@ REQUEST_DELAY_SECONDS = 1.0
 def read_rows() -> list[dict]:
     if not SOURCE.is_file():
         raise FileNotFoundError(f"Pinned source cache missing: {SOURCE}; run scripts/data_audit.py first")
-    rows = [json.loads(line) for line in SOURCE.read_text(encoding="utf-8").split("\n") if line]
-    if len(rows) != EXPECTED_SOURCE_ROWS:
-        raise RuntimeError(f"Pinned cache has {len(rows)} rows; expected {EXPECTED_SOURCE_ROWS}")
-    return rows
+    return read_jsonl(SOURCE)
 
 
 def outcome(row: dict) -> str | None:
-    if row.get("hackathon") in UNPUBLISHED_EVENTS or not str(row.get("results") or "").strip():
-        return None
-    if row.get("is_winner") is True:
-        return "winner"
-    if row.get("is_winner") is False:
-        return "non_winner"
-    return None
+    return known_outcome(row)
 
 
 def text(value) -> str:

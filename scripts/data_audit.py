@@ -23,8 +23,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATASET = "twangodev/devpost-hacks"
-REVISION = "3cb29f15841c7b61fd78a20ff12127e0846dc227"
+from hackathon_ml.data.snapshot import DATASET, REVISION, EXPECTED_SOURCE_ROWS, UNPUBLISHED_EVENTS, known_outcome, read_jsonl
+
 BASE_API = "https://datasets-server.huggingface.co/rows"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "data" / "raw" / f"{DATASET.split('/')[-1]}-{REVISION}.jsonl"
@@ -32,8 +32,8 @@ CSV_PATH = ROOT / "results" / "audit" / "data_audit_summary.csv"
 REPORT_PATH = ROOT / "reports" / "data_audit_report.md"
 DEVPOST_CHECK_CACHE = ROOT / "data" / "raw" / f"devpost-spotcheck-{REVISION}.json"
 PAGE_SIZE = 100
-EXPECTED_ROWS = 2222
-UNPUBLISHED_RESULT_EVENTS = {"hacktech-by-caltech-2026"}
+EXPECTED_ROWS = EXPECTED_SOURCE_ROWS
+UNPUBLISHED_RESULT_EVENTS = UNPUBLISHED_EVENTS
 SOURCE_LAST_MODIFIED = "2026-04-28T04:55:48Z"
 MAX_DEVPOST_REQUESTS = 4
 
@@ -47,9 +47,7 @@ def request_json(url: str) -> dict:
 def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
     """Fetch/cache all rows from HF's revision-pinned dataset-server endpoint."""
     if CACHE.exists() and not force:
-        rows = [json.loads(line) for line in CACHE.read_text(encoding="utf-8").split("\n") if line]
-        if len(rows) != EXPECTED_ROWS:
-            raise RuntimeError(f"Pinned cache has {len(rows)} rows; expected {EXPECTED_ROWS}. Use --refresh.")
+        rows = read_jsonl(CACHE)
         return rows, {"cache": True, "path": str(CACHE.relative_to(ROOT)), "revision": REVISION}
 
     CACHE.parent.mkdir(parents=True, exist_ok=True)
@@ -128,12 +126,8 @@ def describe_type(value) -> str:
 
 
 def outcome(row: dict) -> str:
-    """Withhold labels for events the source card says were scraped pre-results."""
-    if str(row.get("hackathon") or "") in UNPUBLISHED_RESULT_EVENTS:
-        return "unknown"
-    if is_missing(row.get("results")):
-        return "unknown"
-    return "winner" if row.get("is_winner") is True else "non_winner" if row.get("is_winner") is False else "unknown"
+    """The audit displays unknown outcomes explicitly rather than as None."""
+    return known_outcome(row) or "unknown"
 
 
 def text_leak_flags(row: dict) -> dict[str, bool]:

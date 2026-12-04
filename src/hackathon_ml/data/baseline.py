@@ -1,0 +1,68 @@
+"""Validated local inputs for the existing technology experiment; no downloads."""
+from __future__ import annotations
+
+from pathlib import Path
+import pandas as pd
+
+from hackathon_ml.data.snapshot import UNPUBLISHED_EVENTS, read_jsonl
+from hackathon_ml.features.technology import normalize_and_screen_tags
+
+EXPECTED_ROWS = 2161
+EXPECTED_WINNERS = 363
+
+
+def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, dict]:
+    """Join cached built_with values to the prepared, labeled analytical table."""
+    if not pinned_jsonl.is_file():
+        raise FileNotFoundError(f"Pinned cache not found: {pinned_jsonl}; run the Data Audit first")
+    if not analytical_csv.is_file():
+        raise FileNotFoundError(f"Prepared analytical table not found: {analytical_csv}; run Data Quality EDA first")
+
+    source_records = read_jsonl(pinned_jsonl)
+    source_ids = [str(row.get("project_id") or "") for row in source_records]
+    if any(not project_id for project_id in source_ids) or len(source_ids) != len(set(source_ids)):
+        raise RuntimeError("Pinned cache must have unique, non-empty project_id values")
+
+    analytical = pd.read_csv(analytical_csv, dtype={"project_id": "string"})
+    if len(analytical) != EXPECTED_ROWS:
+        raise RuntimeError(f"Prepared table has {len(analytical)} rows; expected {EXPECTED_ROWS}")
+    if analytical["project_id"].isna().any() or analytical["project_id"].duplicated().any():
+        raise RuntimeError("Prepared table must have one non-empty row per project_id")
+    if UNPUBLISHED_EVENTS.intersection(analytical["hackathon"].astype(str)):
+        raise RuntimeError("Unpublished HackTech 2026 must not enter the labeled table")
+
+    expected_ids = {str(row["project_id"]) for row in source_records
+                    if row.get("hackathon") not in UNPUBLISHED_EVENTS}
+    if set(analytical["project_id"].astype(str)) != expected_ids:
+        raise RuntimeError("Analytical project IDs must exactly match the eligible source IDs")
+
+    # Parse only the requested technology list from the source; do not carry
+    # descriptions, README, result text, URLs, or other fields into the experiment.
+    source_features = pd.DataFrame([
+        {"project_id": str(row.get("project_id") or ""), "built_with": row.get("built_with")}
+        for row in source_records
+    ])
+    data = analytical.merge(source_features, on="project_id", how="left", validate="one_to_one")
+    if data["built_with"].isna().all():
+        raise RuntimeError("No built_with values joined to the analytical projects")
+
+    known_outcomes = data["outcome"].map({"winner": 1, "non_winner": 0})
+    if known_outcomes.isna().any():
+        raise RuntimeError("Analytical table contains an unexpected outcome value")
+    data["is_winner"] = known_outcomes.astype("int8")
+    if int(data["is_winner"].sum()) != EXPECTED_WINNERS:
+        raise RuntimeError(f"Expected {EXPECTED_WINNERS} winners; got {int(data['is_winner'].sum())}")
+    if set(data["is_winner"].unique()) != {0, 1}:
+        raise RuntimeError("The labeled dataset must contain both classes")
+
+    tag_rows = [normalize_and_screen_tags(value) for value in data["built_with"]]
+    data["technology_tags"] = [item[0] for item in tag_rows]
+    data["outcome_like_tags"] = [item[1] for item in tag_rows]
+    data["non_string_tag_entries"] = [item[2] for item in tag_rows]
+    data["punctuation_only_tag_entries"] = [item[3] for item in tag_rows]
+    data["technology_count"] = data["technology_tags"].map(len).astype("int32")
+
+    # No identifier, event name, results text, or output-derived field is in X.
+    if len(data) != EXPECTED_ROWS or data["project_id"].nunique() != EXPECTED_ROWS:
+        raise RuntimeError("The joined experiment table is not one row per prepared project")
+    return data, {"source_rows": len(source_records), "project_rows": len(data)}
