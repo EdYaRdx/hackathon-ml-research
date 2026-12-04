@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Pinned-snapshot EDA for the hackathon coursework; standard library only.
+"""Разведочный анализ локального датасета после аудита.
 
-Reads the existing Data Audit JSONL cache (never modifies it), builds a local
-row-level feature table without source text/URLs, emits aggregate CSVs and SVGs,
-and performs at most one HEAD request per GitHub/video URL in a deterministic
-stratified sample of 16 known-outcome projects. URL results are cached locally.
+Готовит аналитическую таблицу, агрегаты и графики. Тексты и отдельные записи
+остаются в data/. Проверка ссылок ограничена выборкой из 16 проектов.
 """
 from __future__ import annotations
 
@@ -23,9 +21,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hackathon_ml.data.snapshot import REVISION, EXPECTED_SOURCE_ROWS, UNPUBLISHED_EVENTS, known_outcome, read_jsonl
+from hackathon_ml.data.snapshot import REVISION, known_outcome, read_jsonl, readme_repos
 
-DATASET_URL = "https://huggingface.co/datasets/twangodev/devpost-hacks"
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "data" / "raw" / f"devpost-hacks-{REVISION}.jsonl"
 LINK_CACHE = ROOT / "data" / "raw" / f"eda-link-checks-{REVISION}.json"
@@ -34,11 +31,31 @@ EDA_RESULTS = ROOT / "results" / "eda"
 LINK_SUMMARY_CSV = EDA_RESULTS / "eda_link_check_summary.csv"
 REPORT_PATH = ROOT / "reports" / "data_quality_eda_report.md"
 MAX_SAMPLE_PROJECTS = 100
-SAMPLE_PER_CLASS_EVENT = 1  # 8 eligible events × 2 classes = at most 16 projects
+SAMPLE_PER_CLASS_EVENT = 1  # 8 событий по 2 класса — не более 16 проектов
 REQUEST_DELAY_SECONDS = 1.0
+
+ANALYTICAL_FIELDS = [
+    "project_id",
+    "hackathon",
+    "outcome",
+    "built_with_count",
+    "description_chars",
+    "description_words",
+    "tagline_chars",
+    "tagline_words",
+    "github_url_present",
+    "github_url_count",
+    "unique_github_repositories",
+    "readme_record_present",
+    "readme_content_present",
+    "unique_readme_repositories",
+    "video_link_present",
+    "github_readme_video_all",
+]
 
 
 def read_rows() -> list[dict]:
+    """Читает закреплённый JSONL; при отсутствии файла предлагает запустить аудит."""
     if not SOURCE.is_file():
         raise FileNotFoundError(f"Pinned source cache missing: {SOURCE}; run scripts/data_audit.py first")
     return read_jsonl(SOURCE)
@@ -52,7 +69,17 @@ def text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def is_github_url(value) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(str(value).strip())
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme in {"http", "https"} and (host == "github.com" or host.endswith(".github.com"))
+
+
 def normalized_github_repos(row: dict) -> set[str]:
+    """Извлекает уникальные owner/repo из HTTP(S)-ссылок на GitHub."""
     repos = set()
     for value in row.get("other_links") or []:
         try:
@@ -70,24 +97,22 @@ def normalized_github_repos(row: dict) -> set[str]:
     return repos
 
 
-def readme_repos(row: dict) -> set[str]:
-    return {
-        str((item or {}).get("repo") or "").strip().lower()
-        for item in (row.get("readmes") or [])
-        if str((item or {}).get("repo") or "").strip()
-        and text((item or {}).get("content")).strip()
-    }
-
-
 def normalized_technologies(row: dict) -> set[str]:
+    """Нормализует теги для описательной статистики, без ML-фильтра по исходам."""
     return {str(value).strip().casefold() for value in (row.get("built_with") or []) if str(value).strip()}
 
 
 def make_project(row: dict) -> dict:
+    """Преобразует исходную запись в локальное описание проекта для EDA.
+
+    Возвращает метку, численные характеристики и признаки наличия материалов.
+    Ссылки и source нужны для локальных проверок и в аналитическую CSV не входят.
+    """
     github_repos = normalized_github_repos(row)
     readmes = row.get("readmes") or []
     has_readme_record = bool(readmes)
-    has_readme_content = bool(readme_repos(row))
+    usable_readme_repos = readme_repos(row)
+    has_readme_content = bool(usable_readme_repos)
     has_readme_any_content = any(text((item or {}).get("content")).strip() for item in readmes)
     has_readme_any_repo = any(str((item or {}).get("repo") or "").strip() for item in readmes)
     github_urls = [str(value).strip() for value in (row.get("other_links") or []) if is_github_url(value)]
@@ -115,7 +140,7 @@ def make_project(row: dict) -> dict:
         "readme_any_content": has_readme_any_content,
         "readme_any_repo": has_readme_any_repo,
         "readme_content_present": has_readme_content,
-        "unique_readme_repositories": len(readme_repos(row)),
+        "unique_readme_repositories": len(usable_readme_repos),
         "video_link_present": bool(video_url),
         "github_readme_video_all": bool(github_urls and has_readme_content and video_url),
         "technologies": technologies,
@@ -125,16 +150,8 @@ def make_project(row: dict) -> dict:
     }
 
 
-def is_github_url(value) -> bool:
-    try:
-        parsed = urllib.parse.urlsplit(str(value).strip())
-    except ValueError:
-        return False
-    host = (parsed.hostname or "").lower()
-    return parsed.scheme in {"http", "https"} and (host == "github.com" or host.endswith(".github.com"))
-
-
-def percentile(values: list[int | float | None], q: float):
+def percentile(values: list[int | float | None], q: float) -> int | float | None:
+    """Возвращает квантиль методом ближайшего ранга, пропуская None."""
     ordered = sorted(value for value in values if value is not None)
     if not ordered:
         return None
@@ -142,34 +159,33 @@ def percentile(values: list[int | float | None], q: float):
     return ordered[index]
 
 
-def mean(values: list[int | float | None]):
+def mean(values: list[int | float | None]) -> float | None:
     observed = [value for value in values if value is not None]
     return sum(observed) / len(observed) if observed else None
 
 
-def rate(numerator: int, denominator: int):
+def rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
 
 
-def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-
-
 def summarize(rows: list[dict], projects: list[dict]) -> dict:
+    """Считает сводки по событиям, технологиям, материалам и длинам текстов.
+
+    Для сравнений классов берутся только известные исходы; статистика качества
+    README дополнительно считается на всех исходных записях.
+    """
     known = [item for item in projects if item["outcome"] is not None]
     events = sorted({item["hackathon"] for item in known})
     event_summary = []
-    event_outcomes: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
-    for item in known:
-        event_outcomes[item["hackathon"]][item["outcome"]].append(item)
+    projects_by_event = defaultdict(list)
+    known_by_outcome = defaultdict(list)
+    for project in known:
+        projects_by_event[project["hackathon"]].append(project)
+        known_by_outcome[project["outcome"]].append(project)
     for event in events:
-        subset = [p for p in known if p["hackathon"] == event]
-        winners = event_outcomes[event]["winner"]
-        non_winners = event_outcomes[event]["non_winner"]
+        subset = projects_by_event[event]
+        winners = [p for p in subset if p["outcome"] == "winner"]
+        non_winners = [p for p in subset if p["outcome"] == "non_winner"]
         counts = Counter(p["outcome"] for p in subset)
         event_summary.append({
             "hackathon": event,
@@ -192,11 +208,11 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
             "median_tagline_chars_non_winner": percentile([p["tagline_chars"] for p in non_winners], .5),
         })
 
+    # Частоты считаются на уровне проектов: повтор тега внутри проекта уже удалён.
     technology_stats = Counter()
     technology_by_outcome: dict[str, Counter] = defaultdict(Counter)
-    technology_counts_by_outcome: dict[str, int] = Counter()
+    technology_counts_by_outcome = Counter(p["outcome"] for p in known)
     for project in known:
-        technology_counts_by_outcome[project["outcome"]] += 1
         for technology in project["technologies"]:
             technology_stats[technology] += 1
             technology_by_outcome[project["outcome"]][technology] += 1
@@ -217,6 +233,7 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
             ),
         })
 
+    # Все восемь комбинаций наличия GitHub, README и видео, включая пустые группы.
     intersection_counts = Counter()
     for project in known:
         key = (project["github_url_present"], project["readme_content_present"], project["video_link_present"])
@@ -232,9 +249,6 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
             "winner_share": rate(winner_n, winner_n + non_winner_n),
         })
 
-    known_by_outcome = defaultdict(list)
-    for project in known:
-        known_by_outcome[project["outcome"]].append(project)
     text_summary = []
     for label in ("winner", "non_winner"):
         subset = known_by_outcome[label]
@@ -259,12 +273,15 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
     readme_all = [p for p in projects if p["readme_record_present"]]
     readme_nonempty = [p for p in projects if p["readme_content_present"]]
     empty_readme_records = [p for p in readme_all if not p["readme_content_present"]]
-    readme_unusable_reasons = Counter(
-        "no non-empty content" if not p["readme_any_content"]
-        else "no repo identifier" if not p["readme_any_repo"]
-        else "repo and content not paired in one entry"
-        for p in empty_readme_records
-    )
+    readme_unusable_reasons = Counter()
+    for project in empty_readme_records:
+        if not project["readme_any_content"]:
+            reason = "no non-empty content"
+        elif not project["readme_any_repo"]:
+            reason = "no repo identifier"
+        else:
+            reason = "repo and content not paired in one entry"
+        readme_unusable_reasons[reason] += 1
     readme_any_content_count = sum(p["readme_any_content"] for p in projects)
     readme_any_repo_count = sum(p["readme_any_repo"] for p in projects)
     github_row_total = sum(p["github_url_present"] for p in projects)
@@ -298,7 +315,20 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
     }
 
 
+def analytical_rows(projects: list[dict]) -> list[dict]:
+    """Выбирает поля локальной аналитической таблицы, преобразуя bool в 0/1."""
+    rows = []
+    for project in projects:
+        row = {}
+        for field in ANALYTICAL_FIELDS:
+            value = project[field]
+            row[field] = int(value) if isinstance(value, bool) else value
+        rows.append(row)
+    return rows
+
+
 def build_stratified_sample(projects: list[dict]) -> list[dict]:
+    """Выбирает по одному winner и non_winner каждого события с фиксированным seed."""
     rng = random.Random(2118)
     by_stratum: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for project in projects:
@@ -326,6 +356,7 @@ def host_category(url: str, link_type: str) -> str:
 
 
 def check_one_url(url: str, link_type: str, project: dict) -> dict:
+    """Проверяет ответ на один HEAD-запрос, не скачивая содержимое ресурса."""
     parsed = urllib.parse.urlsplit(url)
     record = {"project_id": project["project_id"], "hackathon": project["hackathon"],
               "outcome": project["outcome"], "link_type": link_type,
@@ -341,7 +372,6 @@ def check_one_url(url: str, link_type: str, project: dict) -> dict:
         with urllib.request.urlopen(req, timeout=15) as response:
             record["status"] = f"http_{response.status}"
             record["final_host_category"] = host_category(response.geturl(), link_type)
-            response.close()
     except urllib.error.HTTPError as exc:
         record["status"] = f"http_{exc.code}"
         exc.close()
@@ -353,10 +383,15 @@ def check_one_url(url: str, link_type: str, project: dict) -> dict:
 
 
 def perform_link_checks(projects: list[dict], refresh: bool, skip: bool) -> tuple[list[dict], int]:
+    """Возвращает проверки ссылок и размер выборки, переиспользуя кэш.
+
+    При skip запросов нет. Без индивидуального кэша используется лишь
+    сохранённая агрегированная сводка; URL и project_id не восстанавливаются.
+    """
+    if LINK_CACHE.exists() and (skip or not refresh):
+        cached = json.loads(LINK_CACHE.read_text(encoding="utf-8"))
+        return cached["checks"], int(cached["sample_projects"])
     if skip:
-        if LINK_CACHE.exists():
-            cached = json.loads(LINK_CACHE.read_text(encoding="utf-8"))
-            return cached["checks"], int(cached["sample_projects"])
         if LINK_SUMMARY_CSV.exists():
             with LINK_SUMMARY_CSV.open(newline="", encoding="utf-8-sig") as f:
                 checks = [
@@ -366,9 +401,6 @@ def perform_link_checks(projects: list[dict], refresh: bool, skip: bool) -> tupl
                 ]
             return checks, len(build_stratified_sample(projects))
         return [], 0
-    if LINK_CACHE.exists() and not refresh:
-        cached = json.loads(LINK_CACHE.read_text(encoding="utf-8"))
-        return cached["checks"], int(cached["sample_projects"])
     sample = build_stratified_sample(projects)
     checks = []
     for project in sample:
@@ -394,6 +426,7 @@ def summarize_link_checks(checks: list[dict]) -> list[dict]:
 
 
 def feature_inventory(summary: dict) -> list[dict]:
+    """Описывает потенциальные признаки и ограничения их использования."""
     known_n = summary["n_known"]
     known_projects = summary["projects"]
     missing_built_with = sum(project["source"].get("built_with") is None for project in known_projects)
@@ -430,13 +463,12 @@ def feature_inventory(summary: dict) -> list[dict]:
             for name, extraction, dtype, missing, leakage, availability, allowed, notes in fields]
 
 
-def analytical_rows(projects: list[dict]) -> list[dict]:
-    fields = ["project_id", "hackathon", "outcome", "built_with_count", "description_chars", "description_words",
-              "tagline_chars", "tagline_words", "github_url_present", "github_url_count",
-              "unique_github_repositories", "readme_record_present", "readme_content_present",
-              "unique_readme_repositories", "video_link_present", "github_readme_video_all"]
-    return [{key: (int(project[key]) if isinstance(project[key], bool) else project[key]) for key in fields}
-            for project in projects]
+def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def svg_text(x: float, y: float, value: str, cls: str = "", size: int = 14, anchor: str = "start") -> str:
@@ -513,6 +545,7 @@ def chart_lengths(text_summary: list[dict]) -> None:
     write_svg(EDA_RESULTS / "eda_text_lengths.svg", width, height, "Median description and tagline lengths by outcome", "".join(body))
 
 def report_text(summary: dict, checks: list[dict], sample_n: int) -> str:
+    """Формирует текст отчёта из готовых сводок, без повторного анализа данных."""
     n = summary["n_known"]
     winner_n = len(summary["known_by_outcome"]["winner"])
     non_n = len(summary["known_by_outcome"]["non_winner"])
@@ -663,8 +696,8 @@ python scripts/data_quality_eda.py
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh-link-checks", action="store_true", help="repeat bounded HEAD checks for the same 16-project sample")
-    parser.add_argument("--skip-link-checks", action="store_true", help="do not send HTTP requests; reuse the existing cache if available")
+    parser.add_argument("--refresh-link-checks", action="store_true", help="повторить HEAD-проверки той же выборки из 16 проектов")
+    parser.add_argument("--skip-link-checks", action="store_true", help="не отправлять HTTP-запросы; использовать имеющийся кэш")
     args = parser.parse_args()
     raw = read_rows()
     projects_all = [make_project(row) for row in raw]
@@ -677,11 +710,7 @@ def main() -> int:
         raise RuntimeError(f"Known-outcome analytical subset has {len(projects)} rows; expected 2161")
 
     OUT.mkdir(parents=True, exist_ok=True)
-    fields = ["project_id", "hackathon", "outcome", "built_with_count", "description_chars", "description_words",
-              "tagline_chars", "tagline_words", "github_url_present", "github_url_count", "unique_github_repositories",
-              "readme_record_present", "readme_content_present", "unique_readme_repositories", "video_link_present",
-              "github_readme_video_all"]
-    write_csv(OUT / "analytical_projects.csv", analytical_rows(projects), fields)
+    write_csv(OUT / "analytical_projects.csv", analytical_rows(projects), ANALYTICAL_FIELDS)
 
     event_fields = list(summary["events"][0])
     write_csv(EDA_RESULTS / "eda_event_summary.csv", summary["events"], event_fields)

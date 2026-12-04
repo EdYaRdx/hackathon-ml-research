@@ -1,1 +1,1 @@
-"""Local snapshot reading and validated analytical data."""
+"""Чтение и подготовка локальных данных."""

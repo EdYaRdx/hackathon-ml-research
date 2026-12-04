@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Repeat the local baseline in a temporary directory and compare saved CSVs.
+"""Повтор baseline во временном каталоге и сравнение с сохранёнными CSV.
 
-No downloads. A missing local dataset is an error, never a successful check.
-Floating columns use atol=rtol=1e-10; counts and text must match exactly.
+Данные не скачиваются. Для дробных столбцов atol=rtol=1e-10; остальные
+столбцы должны совпадать точно. Отсутствие локальных данных — ошибка.
 """
 from __future__ import annotations
 

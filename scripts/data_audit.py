@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Reproducible audit of the pinned twangodev/devpost-hacks HF snapshot.
+"""Аудит закреплённой версии датасета Devpost.
 
-Uses only the Python standard library. It fetches HF dataset-server JSON rows at a
-pinned revision, caches that source separately under data/raw/, and makes at most
-four polite, single-shot requests to Devpost for a deterministic 2-event x
-winner/non-winner spot check. It never clones or downloads GitHub repositories.
+Читает локальный JSONL или загружает его из Hugging Face. Проверяет качество
+данных, сохраняет агрегаты и отчёт. Проверка Devpost ограничена четырьмя запросами.
 """
 from __future__ import annotations
 
@@ -23,7 +21,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hackathon_ml.data.snapshot import DATASET, REVISION, EXPECTED_SOURCE_ROWS, UNPUBLISHED_EVENTS, known_outcome, read_jsonl
+from hackathon_ml.data.snapshot import DATASET, REVISION, known_outcome, read_jsonl, readme_repos
 
 BASE_API = "https://datasets-server.huggingface.co/rows"
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,20 +30,19 @@ CSV_PATH = ROOT / "results" / "audit" / "data_audit_summary.csv"
 REPORT_PATH = ROOT / "reports" / "data_audit_report.md"
 DEVPOST_CHECK_CACHE = ROOT / "data" / "raw" / f"devpost-spotcheck-{REVISION}.json"
 PAGE_SIZE = 100
-EXPECTED_ROWS = EXPECTED_SOURCE_ROWS
-UNPUBLISHED_RESULT_EVENTS = UNPUBLISHED_EVENTS
 SOURCE_LAST_MODIFIED = "2026-04-28T04:55:48Z"
 MAX_DEVPOST_REQUESTS = 4
 
 
 def request_json(url: str) -> dict:
+    """Получает страницу JSON с ограничением времени ожидания."""
     req = urllib.request.Request(url, headers={"User-Agent": "hackathon-ml-coursework-audit/1.0"})
     with urllib.request.urlopen(req, timeout=30) as response:
         return json.load(response)
 
 
 def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
-    """Fetch/cache all rows from HF's revision-pinned dataset-server endpoint."""
+    """Возвращает строки и сведения об источнике; по умолчанию использует кэш."""
     if CACHE.exists() and not force:
         rows = read_jsonl(CACHE)
         return rows, {"cache": True, "path": str(CACHE.relative_to(ROOT)), "revision": REVISION}
@@ -81,6 +78,7 @@ def is_missing(value) -> bool:
 
 
 def github_links(row: dict) -> set[str]:
+    """Извлекает уникальные пары owner/repo из ссылок проекта."""
     found = set()
     for value in row.get("other_links") or []:
         try:
@@ -95,18 +93,8 @@ def github_links(row: dict) -> set[str]:
     return found
 
 
-def readme_repos(row: dict) -> set[str]:
-    repos = set()
-    for entry in row.get("readmes") or []:
-        repo = str((entry or {}).get("repo") or "").strip().lower()
-        content = (entry or {}).get("content")
-        if repo and isinstance(content, str) and content.strip():
-            repos.add(repo)
-    return repos
-
-
-
 def describe_type(value) -> str:
+    """Описывает тип, рекурсивно учитывая поля словарей и элементы списков."""
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -126,12 +114,12 @@ def describe_type(value) -> str:
 
 
 def outcome(row: dict) -> str:
-    """The audit displays unknown outcomes explicitly rather than as None."""
+    """Обозначает неизвестный исход строкой unknown для таблиц аудита."""
     return known_outcome(row) or "unknown"
 
 
 def text_leak_flags(row: dict) -> dict[str, bool]:
-    # Screening terms only; not a semantic label and not proof that text leaked.
+    # Совпадение слова — повод для проверки, а не доказанная утечка.
     pattern = re.compile(r"\b(winner|winning|won|award(?:ed)?|prize|first place|second place|third place|finalist)\b", re.I)
     description = " ".join(str(row.get(k) or "") for k in ("title", "tagline", "description"))
     readme = " ".join(str((r or {}).get("content") or "") for r in (row.get("readmes") or []))
@@ -144,13 +132,18 @@ def text_leak_flags(row: dict) -> dict[str, bool]:
 
 
 def audit(rows: list[dict]) -> dict:
+    """Собирает статистику событий, схему, пропуски, дубликаты и признаки утечки.
+
+    В sample остаются исходные записи для локальной проверки меток;
+    публикуемые CSV содержат только агрегаты.
+    """
     if not rows:
         raise RuntimeError("Dataset is empty")
-    events = sorted({str(r.get("hackathon") or "UNKNOWN") for r in rows})
     event_rows: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         event_rows[str(row.get("hackathon") or "UNKNOWN")].append(row)
 
+    events = sorted(event_rows)
     event_stats = []
     for event in events:
         subset = event_rows[event]
@@ -177,6 +170,7 @@ def audit(rows: list[dict]) -> dict:
     columns = sorted({key for row in rows for key in row})
     missing = {key: sum(is_missing(row.get(key)) for row in rows) for key in columns}
     blank_strings = {key: sum(isinstance(row.get(key), str) and not row[key].strip() for row in rows) for key in columns}
+    # Сортировка ключей делает хеш независимым от порядка полей JSON.
     exact_hashes = [hashlib.sha256(json.dumps(row, ensure_ascii=False, sort_keys=True).encode()).hexdigest() for row in rows]
     id_counts = Counter(str(r.get("project_id")) for r in rows if not is_missing(r.get("project_id")))
     url_counts = Counter(str(r.get("url")).strip().rstrip("/").lower() for r in rows if not is_missing(r.get("url")))
@@ -203,8 +197,8 @@ def audit(rows: list[dict]) -> dict:
             "empty_lists": sum(isinstance(row.get(key), list) and not row[key] for row in rows),
         }
 
-    # Deterministic, bounded, approximately stratified sample: one winner and one
-    # non-winner from each of the first two sorted events containing both classes.
+    # По одному проекту каждого класса из первых двух подходящих событий.
+    # Фиксированный seed сохраняет состав небольшой проверки при повторе.
     rng = random.Random(2118)
     sample = []
     for event in events:
@@ -232,7 +226,7 @@ def audit(rows: list[dict]) -> dict:
 
 
 def verify_devpost(sample: list[dict]) -> list[dict]:
-    """Reuse existing spot-check evidence; never repeat blocked page requests."""
+    """Использует кэш проверки; без него делает не более четырёх запросов Devpost."""
     if DEVPOST_CHECK_CACHE.exists():
         return json.loads(DEVPOST_CHECK_CACHE.read_text(encoding="utf-8"))
     checks = []
@@ -267,7 +261,7 @@ def verify_devpost(sample: list[dict]) -> list[dict]:
 
 
 def group_fold_feasibility(event_stats: list[dict]) -> list[dict]:
-    """Report class support for leave-one-event-out; no model or split is fitted."""
+    """Показывает наличие обоих известных классов по событиям, без обучения моделей."""
     result = []
     for event in event_stats:
         positive = event["winner"]
@@ -280,6 +274,7 @@ def group_fold_feasibility(event_stats: list[dict]) -> list[dict]:
 
 
 def write_csv(stats: dict) -> None:
+    """Сохраняет сводку по хакатонам; доли округляет до шести знаков."""
     fields = ["hackathon", "projects", "winner", "non_winner", "unknown_result", "winner_share_known",
               "missing_results", "missing_is_winner", "projects_with_github_links", "github_link_count",
               "projects_with_readme", "unique_readme_repositories", "unique_github_link_repositories"]
@@ -301,6 +296,7 @@ def md_table(headers: list[str], rows: list[list[object]]) -> str:
 
 
 def write_report(stats: dict, source: dict, devpost_checks: list[dict]) -> None:
+    """Формирует Markdown-отчёт из уже рассчитанной статистики."""
     event_table = md_table(
         ["Хакатон", "Всего", "Победители", "Непобедители", "Неизвестно", "Доля побед среди известных",
          "Пропуски results", "Проекты с GitHub URL", "Проекты с README", "Уникальные README-репозитории",
@@ -427,8 +423,8 @@ python scripts/data_audit.py --refresh
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true", help="refetch pinned source rows instead of cache")
-    parser.add_argument("--no-devpost-check", action="store_true", help="skip bounded Devpost page spot-check")
+    parser.add_argument("--refresh", action="store_true", help="загрузить закреплённую версию заново вместо использования кэша")
+    parser.add_argument("--no-devpost-check", action="store_true", help="пропустить проверку страниц Devpost")
     args = parser.parse_args()
     rows, source = get_source_rows(force=args.refresh)
     stats = audit(rows)

@@ -1,1 +1,1 @@
-"""Reusable parts of the coursework; no I/O on import."""
+"""Переиспользуемые функции учебного исследования."""

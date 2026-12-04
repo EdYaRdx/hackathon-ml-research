@@ -1,1 +1,1 @@
-"""Feature extraction fitted on training data only."""
+"""Подготовка признаков без использования тестовых данных при обучении."""

@@ -1,4 +1,4 @@
-"""Small offline checks of the boundaries that protect the experiment."""
+"""Проверки ключевой логики на небольших синтетических данных без сети."""
 import json
 from functools import partial
 
@@ -44,7 +44,7 @@ def test_jsonl_keeps_unicode_line_separators_inside_records(tmp_path):
 
 
 def test_baseline_loader_rejects_replaced_ids_with_the_same_row_count(tmp_path, monkeypatch):
-    # A tiny snapshot checks the added ID guard without requiring private data.
+    # Проверка подмены ID без полного исходного датасета.
     source = tmp_path / "sample.jsonl"
     records = [
         {"project_id": "p0", "hackathon": "a", "built_with": ["Python"]},
@@ -92,7 +92,7 @@ def test_encoding_uses_train_vocabulary_and_train_scaler_only():
     train = pd.DataFrame({
         "technology_tags": [("python",), ("python", "react")],
         "technology_count": [1, 2],
-        "is_winner": [0, 1],  # Must not become a feature.
+        "is_winner": [0, 1],  # Целевая метка не должна попасть в X.
     })
     test = pd.DataFrame({
         "technology_tags": [("react", "unseen", "other"), ()],
@@ -103,7 +103,7 @@ def test_encoding_uses_train_vocabulary_and_train_scaler_only():
     assert list(encoder.classes_) == ["python", "react"]
     assert unseen == [2, 0]
     np.testing.assert_array_equal(x_train, [[1, 0, -1], [1, 1, 1]])
-    # Train mean=1.5, std=0.5. Count still includes unseen tags.
+    # Среднее train = 1.5, std = 0.5; count включает неизвестные test-теги.
     np.testing.assert_array_equal(x_test, [[0, 1, 3], [0, 0, -3]])
     _, same_x, _, _ = encode_technology_fold(train, test.assign(is_winner=[0, 1]))
     np.testing.assert_array_equal(same_x, x_test)

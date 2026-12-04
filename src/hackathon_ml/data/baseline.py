@@ -1,4 +1,4 @@
-"""Validated local inputs for the existing technology experiment; no downloads."""
+"""Подготовка локальной выборки для технологического baseline."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,7 +12,10 @@ EXPECTED_WINNERS = 363
 
 
 def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, dict]:
-    """Join cached built_with values to the prepared, labeled analytical table."""
+    """Проверяет состав выборки и присоединяет технологии по project_id.
+
+    Возвращает таблицу с метками и нормализованными тегами, а также число строк.
+    """
     if not pinned_jsonl.is_file():
         raise FileNotFoundError(f"Pinned cache not found: {pinned_jsonl}; run the Data Audit first")
     if not analytical_csv.is_file():
@@ -36,8 +39,7 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
     if set(analytical["project_id"].astype(str)) != expected_ids:
         raise RuntimeError("Analytical project IDs must exactly match the eligible source IDs")
 
-    # Parse only the requested technology list from the source; do not carry
-    # descriptions, README, result text, URLs, or other fields into the experiment.
+    # Из источника берём только ключ и технологии, исключая тексты и результаты.
     source_features = pd.DataFrame([
         {"project_id": str(row.get("project_id") or ""), "built_with": row.get("built_with")}
         for row in source_records
@@ -62,7 +64,6 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
     data["punctuation_only_tag_entries"] = [item[3] for item in tag_rows]
     data["technology_count"] = data["technology_tags"].map(len).astype("int32")
 
-    # No identifier, event name, results text, or output-derived field is in X.
     if len(data) != EXPECTED_ROWS or data["project_id"].nunique() != EXPECTED_ROWS:
         raise RuntimeError("The joined experiment table is not one row per prepared project")
     return data, {"source_rows": len(source_records), "project_rows": len(data)}

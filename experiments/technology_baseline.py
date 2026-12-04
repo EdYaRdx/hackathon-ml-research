@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Retrospective technology-metadata baseline with leave-one-hackathon-out CV.
+"""Технологический baseline с удержанием одного хакатона целиком.
 
-The script reads the pinned local JSONL cache and the already prepared 2,161-row
-analytical table. It never downloads data, repository contents, or external URLs.
+Читает локальные данные, обучает DummyClassifier и LogisticRegression,
+сохраняет метрики, коэффициенты и отчёт. Сетевых запросов нет.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ REPORT_MD = ROOT / "reports" / "technology_baseline_report.md"
 
 
 def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
-    """Write a predictable UTF-8 CSV; empty outputs still have a header."""
+    """Записывает UTF-8 CSV с заголовком, в том числе для пустого результата."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
@@ -47,11 +47,12 @@ def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
 
 
 def load_data() -> tuple[pd.DataFrame, dict]:
-    """Preserve the original experiment entry point and local input paths."""
+    """Загружает проверенную выборку по прежним путям эксперимента."""
     return load_baseline_data(PINNED_JSONL, ANALYTICAL_CSV)
 
 
 def summarize_tags(data: pd.DataFrame) -> tuple[list[dict], list[dict], dict]:
+    """Считает частоты технологий и результаты проверки подозрительных тегов."""
     technology_counts = Counter()
     technology_winners = Counter()
     technology_non_winners = Counter()
@@ -110,14 +111,13 @@ def summarize_tags(data: pd.DataFrame) -> tuple[list[dict], list[dict], dict]:
 
 def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[dict],
                  error_rows: list[dict], prediction_rows: list[dict], warning_rows: list[dict]) -> list[dict]:
-    """Fit preprocessing and two fixed models using only the other events."""
+    """Обучает две модели на остальных событиях и оценивает удержанное событие."""
     train, test = split_event(data, heldout_event)
     x_train, x_test, encoder, unseen_counts = encode_technology_fold(train, test)
     y_train = train["is_winner"].to_numpy(dtype="int8")
     y_test = test["is_winner"].to_numpy(dtype="int8")
 
-    # Same fold and same feature matrix for both models. No class weights,
-    # threshold search, or hyperparameter selection uses the held-out event.
+    # Обе модели получают одни train/test. Настройки и порог по test не подбираются.
     models = {
         "dummy_prior": DummyClassifier(strategy="prior"),
         "logistic_regression": LogisticRegression(max_iter=1000, random_state=0),
@@ -190,8 +190,7 @@ def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[
             "training_vocabulary_size": len(encoder.classes_),
         })
 
-    # Keep the comparison's shared test rows explicit; this assertion guards
-    # against accidentally evaluating the two models on different samples.
+    # Защита от случайного сравнения моделей на разных тестовых строках.
     if len(predictions_by_model) != 2 or any(len(pair[0]) != len(test) for pair in predictions_by_model.values()):
         raise RuntimeError("Models were not evaluated on the same held-out rows")
     return fold_results
@@ -199,6 +198,7 @@ def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[
 
 def metric_report(results: pd.DataFrame, predictions: pd.DataFrame, data: pd.DataFrame,
                   tag_stats: dict, warning_rows: list[dict]) -> str:
+    """Собирает таблицы метрик и пояснения в Markdown-отчёт."""
     event_order = sorted(data["hackathon"].astype(str).unique())
     table_rows = []
     for event in event_order:
@@ -418,7 +418,7 @@ uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt -e .
 
 
 def configure_outputs(output_dir: Path) -> None:
-    """Write a complete rerun under another root, leaving historical files intact."""
+    """Перенаправляет выходные файлы в другой каталог; пути входных данных сохраняются."""
     global RESULTS_CSV, COEFFICIENTS_CSV, TAG_SUMMARY_CSV, TAG_SCREEN_CSV, ERRORS_CSV, REPORT_MD
     baseline = output_dir / "results" / "baseline"
     RESULTS_CSV = baseline / RESULTS_CSV.name
@@ -432,7 +432,7 @@ def configure_outputs(output_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, help="write results/report/local errors under this directory instead of the repository")
+    parser.add_argument("--output-dir", type=Path, help="сохранить результаты, отчёт и ошибки в указанный каталог")
     args = parser.parse_args()
     if args.output_dir is not None:
         configure_outputs(args.output_dir.resolve())

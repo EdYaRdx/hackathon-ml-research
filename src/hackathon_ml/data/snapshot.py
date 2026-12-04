@@ -1,4 +1,4 @@
-"""Shared source identity and standard-library snapshot helpers."""
+"""Источник данных, чтение JSONL и правила определения исхода."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,10 @@ UNPUBLISHED_EVENTS = frozenset({"hacktech-by-caltech-2026"})
 
 
 def read_jsonl(path: Path, expected_rows: int = EXPECTED_SOURCE_ROWS) -> list[dict]:
-    """Split physical newlines only: source text can contain U+2028/U+2029."""
+    """Читает JSONL и проверяет число записей.
+
+    Делим по физическому переводу строки: U+2028/U+2029 могут быть внутри текста.
+    """
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line]
     if len(rows) != expected_rows:
         raise RuntimeError(f"Pinned cache has {len(rows)} rows; expected {expected_rows}")
@@ -19,7 +22,7 @@ def read_jsonl(path: Path, expected_rows: int = EXPECTED_SOURCE_ROWS) -> list[di
 
 
 def known_outcome(row: dict) -> str | None:
-    """Unknown publication status or missing outcome must never become class 0."""
+    """Возвращает winner, non_winner или None, если результат неизвестен."""
     if row.get("hackathon") in UNPUBLISHED_EVENTS or not str(row.get("results") or "").strip():
         return None
     if row.get("is_winner") is True:
@@ -27,3 +30,15 @@ def known_outcome(row: dict) -> str | None:
     if row.get("is_winner") is False:
         return "non_winner"
     return None
+
+
+def readme_repos(row: dict) -> set[str]:
+    """Возвращает repo с непустым текстом README в той же записи."""
+    repos = set()
+    for entry in row.get("readmes") or []:
+        entry = entry or {}
+        repo = str(entry.get("repo") or "").strip().lower()
+        content = entry.get("content")
+        if repo and isinstance(content, str) and content.strip():
+            repos.add(repo)
+    return repos

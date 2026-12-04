@@ -1,4 +1,4 @@
-"""Technology normalization and train-only baseline encoding."""
+"""Нормализация технологий и кодирование признаков baseline."""
 from __future__ import annotations
 
 import re
@@ -6,8 +6,7 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MultiLabelBinarizer, StandardScaler
 
-# These terms are not technologies in this task; treat them as possible direct
-# outcome labels and exclude matching tags from both the indicator features and count.
+# Слова о наградах могут напрямую кодировать исход; исключаем их из тегов и count.
 OUTCOME_LIKE = re.compile(
     r"(?<![a-z0-9])(?:winner|winning|won|award(?:ed|s)?|prize(?:s)?|finalist|"
     r"champion(?:s|ship)?|victory|first[\s_-]+place|second[\s_-]+place|third[\s_-]+place)(?![a-z0-9])",
@@ -16,7 +15,10 @@ OUTCOME_LIKE = re.compile(
 
 
 def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], int, int]:
-    """Normalize tags, discard punctuation-only noise, and screen outcome labels."""
+    """Возвращает очищенные теги, подозрительные теги и два счётчика ошибок.
+
+    Счётчики относятся к нестроковым значениям и тегам из одной пунктуации.
+    """
     if not isinstance(value, list):
         return (), (), 0, 0
     normalized = set()
@@ -39,13 +41,11 @@ def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], 
 
 
 def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, MultiLabelBinarizer, list[int]]:
-    """Return train/test X, fitted vocabulary and unknown test-tag counts.
+    """Строит X для train/test; возвращает матрицы, словарь и числа неизвестных тегов.
 
-    Inputs contain normalized technology_tags and technology_count. The numeric
-    count includes unknown test tags, preserving the original baseline design.
+    Входные таблицы содержат technology_tags и technology_count. Словарь и scaler
+    обучаются только на train; count в test учитывает и неизвестные технологии.
     """
-    # Fit the indicator vocabulary on train only. A technology unseen in train
-    # is omitted from test indicators, never added by looking at the test event.
     encoder = MultiLabelBinarizer()
     x_train_tags = encoder.fit_transform(train["technology_tags"])
     training_vocabulary = set(encoder.classes_)
@@ -56,8 +56,7 @@ def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.
     x_test_tags = encoder.transform(test_tags_seen_in_train)
     unseen_counts = [sum(tag not in training_vocabulary for tag in tags) for tags in test["technology_tags"]]
 
-    # Standardize only the numeric count, fitting mean and standard deviation
-    # on train. The technology indicators remain binary 0/1 columns.
+    # Только count масштабируется; индикаторы технологий остаются 0/1.
     count_scaler = StandardScaler()
     x_train_count = count_scaler.fit_transform(train[["technology_count"]])
     x_test_count = count_scaler.transform(test[["technology_count"]])

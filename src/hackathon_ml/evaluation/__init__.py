@@ -1,1 +1,1 @@
-"""Event-based splits and classification metrics."""
+"""Разбиения по хакатонам и метрики классификации."""
