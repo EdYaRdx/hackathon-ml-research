@@ -7,6 +7,7 @@ from sklearn.metrics import average_precision_score, confusion_matrix, f1_score,
 
 def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, p_winner: np.ndarray) -> dict:
     """Считает precision/recall/F1 по готовым решениям, AP — по непрерывным оценкам."""
+    # Явный порядок классов фиксирует расположение TN, FP, FN, TP в матрице.
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     return {
         "precision": precision_score(y_true, y_pred, zero_division=0),

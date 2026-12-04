@@ -2,7 +2,7 @@
 """Технологический baseline с удержанием одного хакатона целиком.
 
 Читает локальные данные, обучает DummyClassifier и LogisticRegression,
-сохраняет метрики, коэффициенты и отчёт. Сетевых запросов нет.
+сохраняет метрики, коэффициенты и ошибки классификации. Сетевых запросов нет.
 """
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ import argparse
 import csv
 import json
 import warnings
-from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -21,8 +20,8 @@ from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 
 from hackathon_ml.data.snapshot import REVISION
-from hackathon_ml.data.baseline import EXPECTED_ROWS, EXPECTED_WINNERS, load_data as load_baseline_data
-from hackathon_ml.features.technology import normalize_and_screen_tags, encode_technology_fold
+from hackathon_ml.data.baseline import EXPECTED_ROWS, load_data as load_baseline_data
+from hackathon_ml.features.technology import encode_technology_fold
 from hackathon_ml.evaluation.splits import split_event
 from hackathon_ml.evaluation.metrics import classification_metrics
 
@@ -34,7 +33,6 @@ COEFFICIENTS_CSV = ROOT / "results" / "baseline" / "technology_baseline_coeffici
 TAG_SUMMARY_CSV = ROOT / "results" / "baseline" / "technology_tag_summary.csv"
 TAG_SCREEN_CSV = ROOT / "results" / "baseline" / "technology_tag_screening.csv"
 ERRORS_CSV = ROOT / "data" / "processed" / "technology_baseline_errors.csv"
-REPORT_MD = ROOT / "reports" / "technology_baseline_report.md"
 
 
 def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
@@ -196,243 +194,20 @@ def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[
     return fold_results
 
 
-def metric_report(results: pd.DataFrame, predictions: pd.DataFrame, data: pd.DataFrame,
-                  tag_stats: dict, warning_rows: list[dict]) -> str:
-    """Собирает таблицы метрик и пояснения в Markdown-отчёт."""
-    event_order = sorted(data["hackathon"].astype(str).unique())
-    table_rows = []
-    for event in event_order:
-        for model in ("dummy_prior", "logistic_regression"):
-            row = results.loc[(results["heldout_hackathon"] == event) & (results["model"] == model)].iloc[0]
-            table_rows.append(
-                f"| {event} | {model} | {int(row.n_test)} | {int(row.test_winners)} | {row.winner_share:.1%} | "
-                f"{row.precision:.3f} | {row.recall:.3f} | {row.f1:.3f} | {row.average_precision:.3f} | "
-                f"{int(row.false_positive)} | {int(row.false_negative)} | {int(row.train_technology_vocabulary)} | "
-                f"{int(row.unseen_test_tag_entries)} |"
-            )
-    per_event_table = "\n".join(table_rows)
-
-    macro = results.groupby("model")[["precision", "recall", "f1", "average_precision"]].mean()
-    y_all = predictions.drop_duplicates("project_id").set_index("project_id")["actual_is_winner"]
-    macro_rows = []
-    pooled_rows = []
-    for model in ("dummy_prior", "logistic_regression"):
-        model_rows = predictions.loc[predictions["model"] == model].drop_duplicates("project_id").set_index("project_id")
-        model_rows = model_rows.loc[y_all.index]
-        pooled = classification_metrics(
-            model_rows["actual_is_winner"].to_numpy(dtype="int8"),
-            model_rows["predicted_is_winner"].to_numpy(dtype="int8"),
-            model_rows["p_winner"].to_numpy(dtype=float),
-        )
-        macro_row = macro.loc[model]
-        macro_rows.append(
-            f"| {model} | {macro_row['precision']:.3f} | {macro_row['recall']:.3f} | {macro_row['f1']:.3f} | "
-            f"{macro_row['average_precision']:.3f} |"
-        )
-        pooled_rows.append(
-            f"| {model} | {pooled['precision']:.3f} | {pooled['recall']:.3f} | {pooled['f1']:.3f} | "
-            f"{pooled['average_precision']:.3f} |"
-        )
-    macro_table = "\n".join(macro_rows)
-    pooled_table = "\n".join(pooled_rows)
-
-    event_metrics = results.pivot(index="heldout_hackathon", columns="model", values=["f1", "average_precision"])
-    lr_f1_better = int((event_metrics[("f1", "logistic_regression")] > event_metrics[("f1", "dummy_prior")]).sum())
-    lr_ap_better = int((event_metrics[("average_precision", "logistic_regression")] > event_metrics[("average_precision", "dummy_prior")]).sum())
-    lr_f1 = event_metrics[("f1", "logistic_regression")]
-    lr_ap = event_metrics[("average_precision", "logistic_regression")]
-    error_frame = pd.read_csv(ERRORS_CSV) if ERRORS_CSV.exists() else pd.DataFrame()
-    error_lines = []
-    if not error_frame.empty:
-        by_event = error_frame.groupby(["heldout_hackathon", "model", "error_type"]).size()
-        for (event, model, error_type), count in by_event.items():
-            error_lines.append(f"| {event} | {model} | {error_type} | {count} |")
-    error_table = "\n".join(error_lines) or "| — | — | — | 0 |"
-
-    suspicious_lines = "\n".join(
-        f"| `{item['suspicious_tag']}` | {item['projects']} | {item['winner_projects']} | {item['non_winner_projects']} |"
-        for item in tag_stats["outcome_like_tag_summary"]
-    ) or "| Нет совпадений | 0 | 0 | 0 |"
-    top_tags = "\n".join(
-        f"| `{item['technology']}` | {item['projects']} | {item['winner_projects']} | {item['non_winner_projects']} |"
-        for item in tag_stats["top_tags"]
-    )
-
-    coef_frame = pd.read_csv(COEFFICIENTS_CSV)
-    tech_coefficients = coef_frame.loc[coef_frame["feature_type"] == "technology_indicator"]
-    tech_coefficients = tech_coefficients.copy()
-    tech_coefficients["train_project_support"] = pd.to_numeric(
-        tech_coefficients["train_project_support"], errors="coerce"
-    )
-    coef_group = tech_coefficients.groupby("feature").agg(
-        mean=("coefficient", "mean"),
-        median=("coefficient", "median"),
-        folds_present=("coefficient", "count"),
-        min_train_support=("train_project_support", "min"),
-    )
-    coef_group = coef_group.loc[
-        (coef_group["folds_present"] >= 4) & (coef_group["min_train_support"] >= 20)
-    ]
-    positive = coef_group.sort_values("mean", ascending=False).head(8)
-    negative = coef_group.sort_values("mean", ascending=True).head(8)
-    positive_table = "\n".join(
-        f"| `{tag}` | {row['mean']:.3f} | {int(row['folds_present'])}/8 | {int(row['min_train_support'])} |"
-        for tag, row in positive.iterrows()
-    ) or "| Нет | — | — | — |"
-    negative_table = "\n".join(
-        f"| `{tag}` | {row['mean']:.3f} | {int(row['folds_present'])}/8 | {int(row['min_train_support'])} |"
-        for tag, row in negative.iterrows()
-    ) or "| Нет | — | — | — |"
-    count_coef = coef_frame.loc[coef_frame["feature"] == "technology_count_standardized", "coefficient"]
-    count_coef_line = (
-        f"Средний коэффициент стандартизованного technology count: {count_coef.mean():.3f}; "
-        f"знак положительный в {(count_coef > 0).sum()}/8 folds."
-        if len(count_coef) else "Коэффициент technology count отсутствует."
-    )
-    convergence = len(warning_rows)
-    unseen_total = int(results.loc[results["model"] == "logistic_regression", "unseen_test_tag_entries"].sum())
-    unseen_projects_total = int(results.loc[results["model"] == "logistic_regression", "test_projects_with_unseen_technology"].sum())
-    unseen_share = unseen_total / tag_stats["technology_tag_entries"] if tag_stats["technology_tag_entries"] else 0.0
-    logistic_rows = results.loc[results["model"] == "logistic_regression"]
-    logistic_true_positives = int(logistic_rows["true_positive"].sum())
-    logistic_false_positives = int(logistic_rows["false_positive"].sum())
-    logistic_false_negatives = int(logistic_rows["false_negative"].sum())
-    return f'''# Технологический metadata baseline: retrospective LOHO
-
-**Дата:** {datetime.now(timezone.utc).isoformat(timespec="seconds")}<br>
-**Источник:** `twangodev/devpost-hacks`, pinned revision `{REVISION}`; использован уже загруженный cache и подготовленная таблица из 2 161 проекта.<br>
-**Статус:** ретроспективный эксперимент на сохранённом snapshot. Это не проверенная модель прогноза до судейства.
-
-## Кратко о данных и признаках
-
-- **2 161** проектов: 363 winners и 1 798 non-winners, 8 событий. HackTech 2026 не включён: результаты были неизвестны при сборе.
-- `y` — бинарная метка: winner=1, non-winner=0. `X` содержит бинарные indicators по technology tags и число оставшихся тегов. `project_id`, `hackathon`, `results`, описания и любые target-derived поля не передаются в модели.
-- Обработка тегов минимальна: строки `strip().casefold()`, дубликаты внутри проекта удалены; пустые, нестроковые и punctuation-only значения отброшены. Outcome-похожие значения проверяются и исключаются из indicators и count.
-- **{tag_stats['unique_technology_tags']}** уникальных обычных technology tags; среднее {tag_stats['technology_count_mean']:.2f}, медиана {tag_stats['technology_count_median']:.0f}; проектов без пригодных тегов: {tag_stats['zero_technology_projects']}. Нестроковых записей отброшено: {tag_stats['non_string_tag_entries']}; punctuation-only entries: {tag_stats['punctuation_only_tag_entries']}.
-
-Top tags (доля отдельно не равна качеству проекта):
-
-| Tag | Projects | Winners | Non-winners |
-|---|---:|---:|---:|
-{top_tags}
-
-Outcome-похожие значения в `built_with`:
-
-| Tag | Projects | Winners | Non-winners |
-|---|---:|---:|---:|
-{suspicious_lines}
-
-**Важная оговорка:** это лексический фильтр по очевидным словам (`winner`, `award`, `prize`, `finalist`, места, champion/victory); он снижает прямую утечку, но не доказывает, что остальные tags доступны до окончания события или не кодируют результат косвенно.
-
-## Дизайн
-
-Использован leave-one-hackathon-out: на каждом из 8 проходов один hackathon целиком является test, остальные 7 — train. `hackathon` задаёт только группы и не входит в `X`.
-
-На каждом fold заново, только на train:
-
-1. `MultiLabelBinarizer` строит словарь технологий и бинарные columns. Неизвестные test tags игнорируются, а их число отражено в результатах.
-2. `StandardScaler` обучается на train count и применяется к test. Индикаторы остаются 0/1.
-3. `DummyClassifier(strategy="prior")` и `LogisticRegression` обучаются на одной и той же матрице. Для LogisticRegression фиксированы sklearn defaults, `max_iter=1000`, `random_state=0`; гиперпараметры не подбирались.
-
-Threshold — фиксированный 0.5 (без подстройки по test). `fit(X_train, y_train)` оценивает параметры только на train; `predict` возвращает бинарный класс, а `predict_proba` — оценку вероятности для positive-класса. Она нужна для `average_precision` и не гарантированно калибрована. Dummy prior предсказывает train prior; при малой доле winners его class prediction — non-winner для всех объектов.
-
-### Учебные понятия
-
-- `X` — строки проектов × столбцы признаков; `y` — winner=1 / non-winner=0. ID и event slug не входят в `X`.
-- Каждый technology indicator равен 1, если tag есть в проекте, иначе 0. `technology_count` — число оставшихся уникальных tags.
-- В каждом LOHO fold test — одно целое мероприятие; train — семь остальных. Это проверяет перенос между event-группами, а не случайное перемешивание проектов.
-- Preprocessing: `MultiLabelBinarizer.fit` строит vocabulary на train; неизвестные test tags не получают отдельный indicator. `StandardScaler.fit` также видит только train count; затем теми же преобразованиями меняются train и test.
-- Precision — доля верных winners среди предсказанных winners; recall — доля найденных winners среди всех winners; F1 объединяет precision и recall. Average precision оценивает ранжирование по вероятностям, winner share — базовая доля положительного класса в test.
-- Logistic coefficient — изменение log-odds при изменении признака при прочих фиксированных; это не причинный эффект. В этой задаче count является суммой бинарных indicators в train и потому алгебраически избыточен; регуляризация задаёт решение, но не делает эти веса независимыми эффектами.
-
-## Метрики по каждому held-out hackathon
-
-Precision/recall/F1 относятся к положительному классу winner. `Winner share` — доля winners в test; vocabulary/unseen columns показывают переносимость списка тегов.
-
-| Held-out event | Model | Test N | Winners | Winner share | Precision | Recall | F1 | Average precision | FP | FN | Train vocab | Unseen test tag entries |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-{per_event_table}
-
-### Сводка по событиям
-
-Macro average — простое среднее восьми fold-метрик, каждое мероприятие имеет одинаковый вес.
-
-| Model | Macro precision | Macro recall | Macro F1 | Macro average precision |
-|---|---:|---:|---:|---:|
-{macro_table}
-
-Pooled out-of-fold метрики объединяют все 2 161 test-предсказание (каждый проект предсказан только в fold своего hackathon).
-
-| Model | Pooled precision | Pooled recall | Pooled F1 | Pooled average precision |
-|---|---:|---:|---:|---:|
-{pooled_table}
-
-LogisticRegression превзошла Dummy по F1 в **{lr_f1_better}/8** events и по average precision в **{lr_ap_better}/8**. Диапазоны её fold F1: {lr_f1.min():.3f}–{lr_f1.max():.3f}; average precision: {lr_ap.min():.3f}–{lr_ap.max():.3f}. При пороге 0.5 модель отметила **{logistic_true_positives}/{EXPECTED_WINNERS}** winners, пропустила {logistic_false_negatives} и ошибочно отметила non-winners {logistic_false_positives} раз. Суммарно **{unseen_total}/{tag_stats['technology_tag_entries']} ({unseen_share:.1%})** project-tag entries не встречались в train vocabulary; это затронуло **{unseen_projects_total}/{EXPECTED_ROWS}** test-проектов. Неизвестные tags не добавлялись в indicators, но остаются учтены в count.
-
-## Ошибки и коэффициенты
-
-Ошибки — out-of-fold false positives/false negatives; ID и прогнозы сохраняются отдельно в `../data/processed/technology_baseline_errors.csv` (локальная таблица под `/data/`, не исходные тексты). Counts сгруппированы ниже.
-
-| Held-out event | Model | Error | Projects |
-|---|---|---|---:|
-{error_table}
-
-Полная таблица fitted coefficients по fold лежит в `../results/baseline/technology_baseline_coefficients.csv`. Здесь показаны средние коэффициенты технологий, встречавшихся минимум в 4 train vocabularies и имеющих support не менее 20 train projects в каждом таком fold. Порог нужен только для читаемости диагностики; он не меняет модель.
-
-Средние наиболее положительные коэффициенты:
-
-| Tag | Mean coefficient | Folds present | Min train support |
-|---|---:|---:|---:|
-{positive_table}
-
-Средние наиболее отрицательные коэффициенты:
-
-| Tag | Mean coefficient | Folds present | Min train support |
-|---|---:|---:|---:|
-{negative_table}
-
-{count_coef_line} На train count математически равен сумме бинарных indicators; из-за этой зависимости коэффициенты не являются независимыми эффектами. Дополнительно tags коррелируют между собой и зависят от события. Знак/величина не доказывают, что технология повышает или снижает шанс победы. Convergence warnings: **{convergence}**.
-
-## Интерпретация и ограничения
-
-- Метрики сравнивают переносимость между этими восемью событиями; группы малы и различаются по winner share. Они не оценивают будущие хакатоны вне источника.
-- `built_with` был взят из текущего snapshot. Его доступность до окончания события **не подтверждена**. Результаты — только связь/классификация по snapshot, не pre-event prediction.
-- Метки не прошли независимую ручную/Devpost верификацию: предыдущие четыре spot-check получили HTTP 403. Это ограничение качества target.
-- Нет гиперпараметрического поиска, threshold tuning, class weighting, отбора признаков по test, repository features, текста, LLM или внешних API.
-- Macro AP усредняет event-метрики и является основной сводкой. Pooled AP объединяет scores восьми независимо обученных моделей с потенциально несопоставимыми шкалами; это только описательная величина. Ни одна сводка не устраняет малое число групп.
-
-## Воспроизведение
-
-Python 3.12; версии и только прямые зависимости: [`requirements-ml.txt`](../requirements-ml.txt).
-
-```bash
-uv venv .venv --python 3.12
-uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt -e .
-.venv/Scripts/python.exe experiments/technology_baseline.py
-```
-
-Скрипт использует локальные `../data/raw/devpost-hacks-{REVISION}.jsonl` и `../data/processed/analytical_projects.csv`; ничего не скачивает. Результаты: `../results/baseline/technology_baseline_results.csv`, `../results/baseline/technology_baseline_coefficients.csv`, `../results/baseline/technology_tag_summary.csv`, `../results/baseline/technology_tag_screening.csv`; подробные per-project ошибки остаются в игнорируемой `../data/processed/`.
-
-**Версии запуска:** numpy {np.__version__}, pandas {pd.__version__}, scikit-learn {sklearn.__version__}.
-'''
-
-
 def configure_outputs(output_dir: Path) -> None:
     """Перенаправляет выходные файлы в другой каталог; пути входных данных сохраняются."""
-    global RESULTS_CSV, COEFFICIENTS_CSV, TAG_SUMMARY_CSV, TAG_SCREEN_CSV, ERRORS_CSV, REPORT_MD
+    global RESULTS_CSV, COEFFICIENTS_CSV, TAG_SUMMARY_CSV, TAG_SCREEN_CSV, ERRORS_CSV
     baseline = output_dir / "results" / "baseline"
     RESULTS_CSV = baseline / RESULTS_CSV.name
     COEFFICIENTS_CSV = baseline / COEFFICIENTS_CSV.name
     TAG_SUMMARY_CSV = baseline / TAG_SUMMARY_CSV.name
     TAG_SCREEN_CSV = baseline / TAG_SCREEN_CSV.name
     ERRORS_CSV = output_dir / "data" / "processed" / ERRORS_CSV.name
-    REPORT_MD = output_dir / "reports" / REPORT_MD.name
-    REPORT_MD.parent.mkdir(parents=True, exist_ok=True)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, help="сохранить результаты, отчёт и ошибки в указанный каталог")
+    parser.add_argument("--output-dir", type=Path, help="сохранить CSV результатов и ошибок в указанный каталог")
     args = parser.parse_args()
     if args.output_dir is not None:
         configure_outputs(args.output_dir.resolve())
@@ -466,7 +241,6 @@ def main() -> int:
             or set(predictions["model"]) != expected_models
             or predictions.duplicated(["project_id", "model"]).any()):
         raise RuntimeError("Expected one out-of-fold prediction per project and model")
-    coefficients = pd.DataFrame(coefficient_rows)
     errors = pd.DataFrame(error_rows, columns=[
         "project_id", "heldout_hackathon", "model", "error_type", "actual_is_winner",
         "predicted_is_winner", "p_winner", "technology_count", "unseen_technology_tags",
@@ -486,10 +260,17 @@ def main() -> int:
         "project_id", "heldout_hackathon", "model", "error_type", "actual_is_winner",
         "predicted_is_winner", "p_winner", "technology_count", "unseen_technology_tags",
     ])
-    report = metric_report(results, predictions, data, tag_stats, warning_rows)
-    report = report.replace("{REVISION}", REVISION)
-    report = report.replace("{source_info['source_rows']}", str(source_info["source_rows"]))
-    REPORT_MD.write_text(report, encoding="utf-8")
+    # Macro даёт каждому событию одинаковый вес; pooled считает по всем проектам.
+    metric_columns = ["precision", "recall", "f1", "average_precision"]
+    macro_metrics = results.groupby("model")[metric_columns].mean().to_dict(orient="index")
+    pooled_metrics = {}
+    for model_name in ("dummy_prior", "logistic_regression"):
+        model_predictions = predictions.loc[predictions["model"] == model_name]
+        pooled_metrics[model_name] = classification_metrics(
+            model_predictions["actual_is_winner"].to_numpy(dtype="int8"),
+            model_predictions["predicted_is_winner"].to_numpy(dtype="int8"),
+            model_predictions["p_winner"].to_numpy(dtype=float),
+        )
     print(json.dumps({
         "revision": REVISION,
         "source_rows": source_info["source_rows"],
@@ -502,10 +283,12 @@ def main() -> int:
         "logistic_f1_better_folds": int((results.pivot(index="heldout_hackathon", columns="model", values="f1")["logistic_regression"] > results.pivot(index="heldout_hackathon", columns="model", values="f1")["dummy_prior"]).sum()),
         "logistic_ap_better_folds": int((results.pivot(index="heldout_hackathon", columns="model", values="average_precision")["logistic_regression"] > results.pivot(index="heldout_hackathon", columns="model", values="average_precision")["dummy_prior"]).sum()),
         "error_rows": len(errors),
-        "coefficient_rows": len(coefficients),
+        "coefficient_rows": len(coefficient_rows),
         "warnings": warning_rows,
         "versions": {"numpy": np.__version__, "pandas": pd.__version__, "scikit-learn": sklearn.__version__},
-        "report": str(REPORT_MD),
+        "macro_metrics": macro_metrics,
+        "pooled_metrics": pooled_metrics,
+        "results": str(RESULTS_CSV),
     }, ensure_ascii=False, indent=2))
     return 0
 

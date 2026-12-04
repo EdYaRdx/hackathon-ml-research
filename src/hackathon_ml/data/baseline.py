@@ -12,10 +12,7 @@ EXPECTED_WINNERS = 363
 
 
 def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, dict]:
-    """Проверяет состав выборки и присоединяет технологии по project_id.
-
-    Возвращает таблицу с метками и нормализованными тегами, а также число строк.
-    """
+    """Возвращает проверенную таблицу с метками и тегами, а также число исходных строк."""
     if not pinned_jsonl.is_file():
         raise FileNotFoundError(f"Pinned cache not found: {pinned_jsonl}; run the Data Audit first")
     if not analytical_csv.is_file():
@@ -34,6 +31,7 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
     if UNPUBLISHED_EVENTS.intersection(analytical["hackathon"].astype(str)):
         raise RuntimeError("Unpublished HackTech 2026 must not enter the labeled table")
 
+    # Число строк само по себе не обнаружит подмену одного проекта другим.
     expected_ids = {str(row["project_id"]) for row in source_records
                     if row.get("hackathon") not in UNPUBLISHED_EVENTS}
     if set(analytical["project_id"].astype(str)) != expected_ids:
@@ -44,6 +42,7 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
         {"project_id": str(row.get("project_id") or ""), "built_with": row.get("built_with")}
         for row in source_records
     ])
+    # one_to_one защищает от размножения строк при соединении таблиц.
     data = analytical.merge(source_features, on="project_id", how="left", validate="one_to_one")
     if data["built_with"].isna().all():
         raise RuntimeError("No built_with values joined to the analytical projects")
@@ -51,6 +50,7 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
     known_outcomes = data["outcome"].map({"winner": 1, "non_winner": 0})
     if known_outcomes.isna().any():
         raise RuntimeError("Analytical table contains an unexpected outcome value")
+    # int8 достаточно для 0/1; неизвестные метки проверены до преобразования.
     data["is_winner"] = known_outcomes.astype("int8")
     if int(data["is_winner"].sum()) != EXPECTED_WINNERS:
         raise RuntimeError(f"Expected {EXPECTED_WINNERS} winners; got {int(data['is_winner'].sum())}")

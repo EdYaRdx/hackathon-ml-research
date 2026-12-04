@@ -21,6 +21,7 @@ def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], 
     """
     if not isinstance(value, list):
         return (), (), 0, 0
+    # Один тег учитывается один раз на проект; сортировка ниже фиксирует порядок результата.
     normalized = set()
     non_string = 0
     punctuation_only = 0
@@ -41,14 +42,13 @@ def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], 
 
 
 def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, MultiLabelBinarizer, list[int]]:
-    """Строит X для train/test; возвращает матрицы, словарь и числа неизвестных тегов.
-
-    Входные таблицы содержат technology_tags и technology_count. Словарь и scaler
-    обучаются только на train; count в test учитывает и неизвестные технологии.
-    """
+    """Из technology_tags/count строит X, словарь и числа неизвестных test-тегов."""
+    # Словарь обучается только на train. Плотная матрица требует O(NV) памяти:
+    # N — число проектов, V — число технологий обучающей выборки.
     encoder = MultiLabelBinarizer()
     x_train_tags = encoder.fit_transform(train["technology_tags"])
     training_vocabulary = set(encoder.classes_)
+    # Новые test-теги не создают столбцов, но остаются в исходном technology_count.
     test_tags_seen_in_train = [
         tuple(tag for tag in tags if tag in training_vocabulary)
         for tags in test["technology_tags"]
@@ -56,7 +56,7 @@ def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.
     x_test_tags = encoder.transform(test_tags_seen_in_train)
     unseen_counts = [sum(tag not in training_vocabulary for tag in tags) for tags in test["technology_tags"]]
 
-    # Только count масштабируется; индикаторы технологий остаются 0/1.
+    # Среднее и std берём из train. Индикаторы остаются 0/1; масштабируется только count.
     count_scaler = StandardScaler()
     x_train_count = count_scaler.fit_transform(train[["technology_count"]])
     x_test_count = count_scaler.transform(test[["technology_count"]])

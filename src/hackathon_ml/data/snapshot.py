@@ -11,10 +11,9 @@ UNPUBLISHED_EVENTS = frozenset({"hacktech-by-caltech-2026"})
 
 
 def read_jsonl(path: Path, expected_rows: int = EXPECTED_SOURCE_ROWS) -> list[dict]:
-    """Читает JSONL и проверяет число записей.
-
-    Делим по физическому переводу строки: U+2028/U+2029 могут быть внутри текста.
-    """
+    """Читает записи JSONL в список словарей и проверяет их количество."""
+    # U+2028/U+2029 встречаются внутри текстов, поэтому splitlines здесь не подходит.
+    # Файл читается целиком: память O(B), где B — размер JSONL.
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line]
     if len(rows) != expected_rows:
         raise RuntimeError(f"Pinned cache has {len(rows)} rows; expected {expected_rows}")
@@ -23,8 +22,10 @@ def read_jsonl(path: Path, expected_rows: int = EXPECTED_SOURCE_ROWS) -> list[di
 
 def known_outcome(row: dict) -> str | None:
     """Возвращает winner, non_winner или None, если результат неизвестен."""
+    # Заполненный is_winner не подтверждает, что итоги события уже опубликованы.
     if row.get("hackathon") in UNPUBLISHED_EVENTS or not str(row.get("results") or "").strip():
         return None
+    # Проверяем именно bool: числа 0/1 и строки не принимаются за достоверные метки.
     if row.get("is_winner") is True:
         return "winner"
     if row.get("is_winner") is False:

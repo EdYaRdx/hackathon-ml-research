@@ -18,7 +18,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
 from pathlib import Path
 
 from hackathon_ml.data.snapshot import REVISION, known_outcome, read_jsonl, readme_repos
@@ -29,7 +28,6 @@ LINK_CACHE = ROOT / "data" / "raw" / f"eda-link-checks-{REVISION}.json"
 OUT = ROOT / "data" / "processed"
 EDA_RESULTS = ROOT / "results" / "eda"
 LINK_SUMMARY_CSV = EDA_RESULTS / "eda_link_check_summary.csv"
-REPORT_PATH = ROOT / "reports" / "data_quality_eda_report.md"
 MAX_SAMPLE_PROJECTS = 100
 SAMPLE_PER_CLASS_EVENT = 1  # 8 событий по 2 класса — не более 16 проектов
 REQUEST_DELAY_SECONDS = 1.0
@@ -103,11 +101,7 @@ def normalized_technologies(row: dict) -> set[str]:
 
 
 def make_project(row: dict) -> dict:
-    """Преобразует исходную запись в локальное описание проекта для EDA.
-
-    Возвращает метку, численные характеристики и признаки наличия материалов.
-    Ссылки и source нужны для локальных проверок и в аналитическую CSV не входят.
-    """
+    """Преобразует одну запись в метку, характеристики и локальные материалы для EDA."""
     github_repos = normalized_github_repos(row)
     readmes = row.get("readmes") or []
     has_readme_record = bool(readmes)
@@ -117,6 +111,7 @@ def make_project(row: dict) -> dict:
     has_readme_any_repo = any(str((item or {}).get("repo") or "").strip() for item in readmes)
     github_urls = [str(value).strip() for value in (row.get("other_links") or []) if is_github_url(value)]
     video_url = text(row.get("video_link")).strip()
+    # None и пустой текст дают пропуск длины, а не ноль символов.
     description_raw = row.get("description")
     tagline_raw = row.get("tagline")
     description_missing = description_raw is None or (isinstance(description_raw, str) and not description_raw.strip())
@@ -146,7 +141,7 @@ def make_project(row: dict) -> dict:
         "technologies": technologies,
         "github_urls": github_urls,
         "video_url": video_url,
-        "source": row,
+        "source": row,  # Нужен для проверок; analytical_rows не переносит его в CSV.
     }
 
 
@@ -169,14 +164,12 @@ def rate(numerator: int, denominator: int) -> float | None:
 
 
 def summarize(rows: list[dict], projects: list[dict]) -> dict:
-    """Считает сводки по событиям, технологиям, материалам и длинам текстов.
-
-    Для сравнений классов берутся только известные исходы; статистика качества
-    README дополнительно считается на всех исходных записях.
-    """
+    """Возвращает сводки событий, технологий, материалов и длин текстов."""
+    # Неизвестные исходы исключаются из сравнений классов, но остаются в аудите README.
     known = [item for item in projects if item["outcome"] is not None]
     events = sorted({item["hackathon"] for item in known})
     event_summary = []
+    # Две группировки строятся за один проход и используются в нескольких сводках.
     projects_by_event = defaultdict(list)
     known_by_outcome = defaultdict(list)
     for project in known:
@@ -249,6 +242,7 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
             "winner_share": rate(winner_n, winner_n + non_winner_n),
         })
 
+    # Квантили считаются по наблюдаемым длинам; число пропусков сохраняется отдельно.
     text_summary = []
     for label in ("winner", "non_winner"):
         subset = known_by_outcome[label]
@@ -270,6 +264,7 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
         github_readme_by_event.append({"hackathon": event, "projects": len(subset),
                                        "winners": counts["winner"], "non_winners": counts["non_winner"]})
 
+    # Наличие записи README и наличие пригодного текста — разные показатели.
     readme_all = [p for p in projects if p["readme_record_present"]]
     readme_nonempty = [p for p in projects if p["readme_content_present"]]
     empty_readme_records = [p for p in readme_all if not p["readme_content_present"]]
@@ -317,6 +312,7 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
 
 def analytical_rows(projects: list[dict]) -> list[dict]:
     """Выбирает поля локальной аналитической таблицы, преобразуя bool в 0/1."""
+    # Явный список исключает source и URL. Работа O(NK): N проектов, K выбранных полей.
     rows = []
     for project in projects:
         row = {}
@@ -425,8 +421,8 @@ def summarize_link_checks(checks: list[dict]) -> list[dict]:
             for (kind, host, status), count in sorted(counts.items())]
 
 
-def feature_inventory(summary: dict) -> list[dict]:
-    """Описывает потенциальные признаки и ограничения их использования."""
+def feature_inventory(summary: dict) -> dict:
+    """Считает пропуски и совпадения слов о наградах для сводки терминала."""
     known_n = summary["n_known"]
     known_projects = summary["projects"]
     missing_built_with = sum(project["source"].get("built_with") is None for project in known_projects)
@@ -441,26 +437,15 @@ def feature_inventory(summary: dict) -> list[dict]:
         any(pattern.search(text((item or {}).get("content"))) for item in (p["source"].get("readmes") or []))
         for p in summary["projects"]
     )
-    fields = [
-        ("project_id", "Источник: project_id", "string/id", 0, "Идентификатор не outcome-derived, но может запомнить строку", "Доступен в snapshot; до события неизвестно", "Исключить", "Только ключ; не predictor."),
-        ("hackathon", "Источник: hackathon slug", "categorical/group", 0, "Идентичность события может proxy-ить правила/судейство", "Event-level известен, но использовать для Group split", "Только группировка", "Не включать как predictor при оценке новых событий."),
-        ("outcome", "is_winner с учетом результатов карточки", "binary target", 0, "Целевая метка; label audit не независим", "После события; не признак", "Только target", "61 HackTech 2026 исключены как unknown."),
-        ("built_with_count", "Число уникальных casefold built_with tags", "integer", missing_built_with, "Прямой lexical leakage не ищется; возможен event confounding", "UNKNOWN: submission timestamp отсутствует", "Условно, только retrospective", "Для pre-end prediction недопустим до подтверждения cutoff."),
-        ("technology_tags", "Бинарные indicators по built_with", "multi-hot categorical", missing_built_with, "Связи могут быть event/track-specific", "UNKNOWN: timestamp отсутствует", "Условно, только retrospective", "Число редких тегов и малые n осложняют сравнение."),
-        ("description_chars/words", "Длина Devpost description", "integer", missing_description, f"{lexical_description}/{known_n} known rows содержат outcome-like terms в title/tagline/description", "UNKNOWN: текст мог быть заполнен/обновлён после объявления", "Исключить из strict baseline пока нет cutoff", "Не применять NLP до temporal audit."),
-        ("tagline_chars/words", "Длина Devpost tagline", "integer", missing_tagline, "Текст может содержать outcome claims; частота отдельно от description не подменяется", "UNKNOWN: timestamp отсутствует", "Исключить из strict baseline пока нет cutoff", "Retrospective ассоциация возможна с явной оговоркой."),
-        ("github_url_present", "Есть GitHub URL в other_links", "boolean", 0, "Ссылка может быть добавлена после события/награды", "UNKNOWN: дата добавления не записана", "Исключить из strict baseline", "Текущая HTTP доступность не равна исходному наличию."),
-        ("readme_content_present", "Есть непустой embedded README в snapshot", "boolean", 0, f"{lexical_readme}/{known_n} known rows имеют README с award/win terms", "UNKNOWN; README обычно связан с репозиторием и мог меняться позже", "Исключить из strict baseline", "Наличие README не означает его pre-event snapshot."),
-        ("video_link_present", "video_link непустой", "boolean", 0, "Видео/ссылка может быть оформлена при финальной submission", "UNKNOWN: дата добавления отсутствует", "Исключить из strict baseline", "Текущая доступность не использовать как предиктор."),
-        ("github_readme_video_all", "AND трех availability flags", "boolean", 0, "Композит включает post-submission signals", "UNKNOWN", "Исключить из strict baseline", "Использовать только в EDA/selection bias анализе."),
-        ("results/is_winner raw fields", "Поля источника", "string/bool", 0, "Target identity/direct leakage", "После события", "Исключить из X", "Сохраняются только для формирования target."),
-        ("current_link_http_status", "Ограниченный HEAD check текущих ссылок", "categorical/status", None, "Future/volatile external state", "После snapshot, время проверки now", "Исключить", "Только data quality metric; не модельный признак."),
-    ]
-    return [{"feature": name, "extraction": extraction, "dtype": dtype,
-             "missing_share_known": "UNKNOWN" if missing is None else f"{missing / known_n:.6f}",
-             "possible_outcome_leakage": leakage, "known_available_before_hackathon_end": availability,
-             "first_baseline": allowed, "notes": notes}
-            for name, extraction, dtype, missing, leakage, availability, allowed, notes in fields]
+    return {
+        "missing_share_known": {
+            "built_with": missing_built_with / known_n,
+            "description": missing_description / known_n,
+            "tagline": missing_tagline / known_n,
+        },
+        "description_keyword_projects": lexical_description,
+        "readme_keyword_projects": lexical_readme,
+    }
 
 
 def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
@@ -544,155 +529,6 @@ def chart_lengths(text_summary: list[dict]) -> None:
 
     write_svg(EDA_RESULTS / "eda_text_lengths.svg", width, height, "Median description and tagline lengths by outcome", "".join(body))
 
-def report_text(summary: dict, checks: list[dict], sample_n: int) -> str:
-    """Формирует текст отчёта из готовых сводок, без повторного анализа данных."""
-    n = summary["n_known"]
-    winner_n = len(summary["known_by_outcome"]["winner"])
-    non_n = len(summary["known_by_outcome"]["non_winner"])
-    technology_summary = summary["technology_summary"]
-    top_tech = technology_summary[:10]
-    top_table = "\n".join(
-        f"| {r['technology']} | {r['project_count']} | {r['winner_projects']} | {r['non_winner_projects']} | "
-        f"{r['winner_prevalence']:.1%} | {r['non_winner_prevalence']:.1%} |"
-        for r in top_tech)
-    event_table = "\n".join(
-        f"| {r['hackathon']} | {r['projects']} | {r['winners']} | {r['non_winners']} | {r['winner_share']:.1%} | "
-        f"{r['github_url_projects']} | {r['readme_content_projects']} | {r['video_projects']} | {r['all_three_projects']} |"
-        for r in summary["events"])
-    intersection_table = "\n".join(
-        f"| {'Y' if r['github_url_present'] else 'N'} | {'Y' if r['readme_content_present'] else 'N'} | "
-        f"{'Y' if r['video_link_present'] else 'N'} | {r['projects']} | {r['winners']} | {r['non_winners']} |"
-        for r in summary["intersections"])
-    link_counts = Counter((c["link_type"], c["status"]) for c in checks)
-    link_table = "\n".join(f"| {kind} | {status} | {count} |" for (kind, status), count in sorted(link_counts.items())) or "| UNKNOWN | skipped | 0 |"
-    github_readme_count = len(summary["github_readme"])
-    gr_winners = sum(p["outcome"] == "winner" for p in summary["github_readme"])
-    gr_non = github_readme_count - gr_winners
-    wshare = rate(winner_n, n)
-    github_n = sum(r["github_url_projects"] for r in summary["events"])
-    readme_n = sum(r["readme_content_projects"] for r in summary["events"])
-    video_n = sum(r["video_projects"] for r in summary["events"])
-    both_three = sum(r["all_three_projects"] for r in summary["events"])
-    desc_row = {(r["outcome"], r["measure"]): r for r in summary["text_summary"]}
-    d_w = desc_row[("winner", "description_chars")]
-    d_n = desc_row[("non_winner", "description_chars")]
-    t_w = desc_row[("winner", "tagline_chars")]
-    t_n = desc_row[("non_winner", "tagline_chars")]
-    screening_pattern = re.compile(r"\b(winner|winning|won|award(?:ed)?|prize|first place|second place|third place|finalist)\b", re.I)
-    description_keyword_count = sum(
-        bool(screening_pattern.search(" ".join(text(p["source"].get(key)) for key in ("title", "tagline", "description"))))
-        for p in summary["projects"])
-    readme_keyword_count = sum(
-        any(screening_pattern.search(text((item or {}).get("content"))) for item in (p["source"].get("readmes") or []))
-        for p in summary["projects"]
-    )
-    readme_reasons = summary["readme_unusable_reasons"]
-    readme_reason_table = "; ".join(f"{reason}: {count}" for reason, count in sorted(readme_reasons.items())) or "none"
-    desc_missing = sum(p["description_chars"] is None for p in summary["projects"])
-    tagline_missing = sum(p["tagline_chars"] is None for p in summary["projects"])
-    event_deltas = sorted(summary["events"], key=lambda r: r["winner_share"])
-    return f'''# Data Quality Enrichment + EDA: Hackathon ML Research
-
-**Дата:** {datetime.now(timezone.utc).isoformat(timespec="seconds")}<br>
-**Источник:** [twangodev/devpost-hacks](https://huggingface.co/datasets/twangodev/devpost-hacks), pinned revision `{REVISION}`.<br>
-**Unit:** один Devpost project; исходные строки не изменялись. HackTech 2026 исключён из target, потому что источник сообщает, что результатов ещё не было при сборе.
-
-## Ключевые числа
-
-- В pinned cache: **{summary['n_source']}** строк; аналитическая таблица с known outcomes: **{n}** проектов = **{winner_n} winners + {non_n} non-winners**; **{summary['n_unknown']}** withheld/unknown строк, в том числе 61 HackTech 2026.
-- README: raw `readmes` record присутствует у **{summary['readme_record_count_all']}** строк; usable embedded README (repo identifier и непустой content в одной записи) — у **{summary['readme_content_count_all']}**. **[CONFIRMED]** Четыре raw records не проходят этот usability filter; breakdown: {readme_reason_table}. **[INFERRED]** Совпадение 1 358 raw records с числом dataset card правдоподобно объясняет 1 358 против 1 354; точное правило card **[UNKNOWN]**.
-- В known-outcome таблице: GitHub URL в `other_links` **{github_n}/{n} ({rate(github_n,n):.1%})**; непустой README **{readme_n}/{n} ({rate(readme_n,n):.1%})**; video URL **{video_n}/{n} ({rate(video_n,n):.1%})**; все три одновременно **{both_three}/{n} ({rate(both_three,n):.1%})**.
-- Подвыборка GitHub URL + непустое README: **{github_readme_count}** projects (**{gr_winners} winner / {gr_non} non-winner**; winner share {rate(gr_winners,github_readme_count):.1%}). Это кандидаты на дальнейший analysis subset, но доступность GitHub и пред-event timing не доказываются наличием ссылки/README.
-
-## README discrepancy
-
-**[CONFIRMED]** В pinned cache 1 358 строк имеют непустой `readmes` list, а 1 354 — хотя бы одну запись одновременно с repo identifier и непустым README content; разница — 4. Невалидные records распределены так: {readme_reason_table}. **[INFERRED]** Dataset card, вероятно, считает raw records, но его точное правило **[UNKNOWN]**; исходные данные не менялись.
-
-## Результаты по событиям
-
-Доли рассчитаны только среди known outcomes. Различия между мероприятиями — описательные, не причинные.
-
-| Hackathon | N | Winners | Non-winners | Winner share | GitHub URL | README content | Video URL | All three |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-{event_table}
-
-Самая низкая/высокая доля winner среди учтённых events: `{event_deltas[0]['hackathon']}` ({event_deltas[0]['winner_share']:.1%}) и `{event_deltas[-1]['hackathon']}` ({event_deltas[-1]['winner_share']:.1%}). Технические теги и ссылки также различаются между events; это может отражать разные задачи, правила, submission patterns и состав участников.
-
-![Доли winners по событиям](../results/eda/eda_event_winner_share.svg)
-
-## Technologies и текстовая длина
-
-Технологии нормализованы через `strip().casefold()` и считаются не более одного раза на проект. Распространённость — доля проектов в каждом классе, не доля среди всех тегов.
-
-| Technology | Projects | Winners using | Non-winners using | Winner prevalence | Non-winner prevalence |
-|---|---:|---:|---:|---:|---:|
-{top_table}
-
-Среднее количество `built_with` тегов: winners **{mean([p['built_with_count'] for p in summary['known_by_outcome']['winner']]):.2f}**, non-winners **{mean([p['built_with_count'] for p in summary['known_by_outcome']['non_winner']]):.2f}**; подробное распределение лежит в `../results/eda/eda_technology_count_distribution.csv`.
-
-![Распространённость частых технологий](../results/eda/eda_top_technologies.svg)
-
-Длины измерены в Unicode characters и whitespace-delimited words; это не semantic quality. Median description length: winners **{d_w['p50']} chars** (p90 {d_w['p90']}), non-winners **{d_n['p50']} chars** (p90 {d_n['p90']}); median tagline: winners **{t_w['p50']}**, non-winners **{t_n['p50']} chars**. Missing/blank values исключены из статистики: description **{desc_missing}/{n}**, tagline **{tagline_missing}/{n}**. Распределения асимметричны; mean/median не следует интерпретировать как качество.
-
-![Длины описаний и tagline](../results/eda/eda_text_lengths.svg)
-
-## GitHub, README, video и limited link check
-
-Presence в snapshot отличается от текущей HTTP-доступности. В known subset: GitHub URL {github_n}; непустой README {readme_n}; video URL {video_n}. Таблица ниже показывает пересечение всех восьми комбинаций.
-
-| GitHub URL | README content | Video URL | Projects | Winners | Non-winners |
-|---|---|---|---:|---:|---:|
-{intersection_table}
-
-![Пересечение ссылок и материалов](../results/eda/eda_link_coverage.svg)
-
-Limited check: детерминированно выбрано **{sample_n}** projects (по одному winner и non-winner на каждый из восьми eligible events); для каждого было проверено не более одной GitHub URL и одной video URL — **{len(checks)}** однократных `HEAD` запросов максимум. Пауза {REQUEST_DELAY_SECONDS:.1f}s, timeout 15s, без retries, авторизации, обхода anti-bot, repository cloning или video download. Link status cache хранит individual project IDs/URLs только под `../data/raw/` (ignored, не публиковать).
-
-| Link type | HTTP/network status | Checks |
-|---|---|---:|
-{link_table}
-
-`403` — доступ запрещён; `405` — HEAD не поддержан; `429` — rate-limited; ошибки сети/timeout — ресурс не классифицирован. Никакие из этих ответов не меняют snapshot presence. HEAD `2xx` говорит только, что URL отвечал на момент проверки, а не что repo содержимое качественно/доступно для структурного парсинга. UNKNOWN statuses не трактуются как dead URLs.
-
-## Потенциальные признаки и leakage
-
-Лексический screening title/tagline/description выявил award/winner-подобные слова у **{description_keyword_count}/{n}** проектов, а embedded README — у **{readme_keyword_count}/{n}**. Это индикаторы ручного контроля, не label verification и не доказательство утечки. `results` и `is_winner` — target/source of label, не X.
-
-| Сигнал | Момент доступности | Для pre-end baseline? |
-|---|---|---|
-| `project_id` | Snapshot; это ключ | Нет: только identifier |
-| `hackathon` | Известно как group ID | Нет как predictor; использовать для group split |
-| `built_with` / count / one-hot | Timestamp отсутствует | Пока нет; только retrospective EDA |
-| Description/tagline lengths/text | Timestamp отсутствует; возможны post-event edits | Нет до cutoff audit; prose содержит outcome-style terms |
-| GitHub URL / README / video presence | Timestamp отсутствует; submission material мог быть добавлен после результата | Нет до подтверждения temporal availability |
-| `results` / `is_winner` | Outcome поле | Target only; исключить из X |
-| Текущий HTTP status | Измерен после snapshot | Нет; volatile future state |
-
-Полный feature inventory с dtype/missing/leakage/disposition — `../results/eda/eda_feature_inventory.csv`. По структуре dataset нет явного timestamp на поля проекта, поэтому из этой выгрузки нельзя доказать доступность feature до окончания хакатона. Любой baseline здесь должен быть помечен как retrospective association/prediction-on-snapshot, если не будет найден point-in-time snapshot.
-
-## Структурная подвыборка и решение
-
-GitHub URL + непустой embedded README дает **{github_readme_count}** known projects: {gr_winners} winners и {gr_non} non-winners, по событиям распределено следующим образом (таблица `../results/eda/eda_github_readme_by_event.csv`). Объём выглядит достаточным для следующего **feature-extraction pilot** без массовой загрузки репозиториев, но частичный README coverage может быть selection-biased. Перед сравнениями A vs A+B нужно сравнивать A на том же subset, зафиксировать критерии отбора и проверить local/pinned README usability. `available README` не подтверждает, что связанный GitHub repository всё ещё публичен.
-
-## Ограничения и неизвестное
-
-- Независимая outcome spot-check остаётся неподтверждённой: предыдущая ограниченная проверка Devpost получила HTTP 403.
-- HTTP check в данном этапе ограничен {len(checks)} URLs; он не оценивает общую долю доступных repos/videos.
-- Нет timestamps, judging criteria, contest-level metadata/prize pool, temporal snapshots и стабильного мерила качества.
-- Event differences, prevalence и text length — descriptive; никаких причинных выводов.
-- Модели не обучались.
-
-## Воспроизведение
-
-Python 3.10+; стандартная библиотека, без установки зависимостей.
-
-```bash
-python scripts/data_quality_eda.py
-```
-
-Скрипт использует existing pinned cache из `../data/raw/`, пишет row-level table без описаний/URLs в ignored `../data/processed/`, агрегаты и SVG-графики в `../results/eda/`. External link checks ограничены 16 projects/максимум 32 URL; результаты сохраняются в ignored `../data/raw/`. `--refresh-link-checks` повторяет ограниченную проверку. `--skip-link-checks` не отправляет запросы: использует individual cache, а если его нет — существующую агрегированную сводку; индивидуальные данные не восстанавливаются.
-'''
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -728,16 +564,11 @@ def main() -> int:
     checks, sample_n = perform_link_checks(projects, args.refresh_link_checks, args.skip_link_checks)
     write_csv(LINK_SUMMARY_CSV, summarize_link_checks(checks),
               ["link_type", "host_category", "status", "checks"])
-    write_csv(EDA_RESULTS / "eda_feature_inventory.csv", feature_inventory(summary),
-              ["feature", "extraction", "dtype", "missing_share_known", "possible_outcome_leakage",
-               "known_available_before_hackathon_end", "first_baseline", "notes"])
 
     chart_events(summary["events"])
     chart_technologies(summary["technology_summary"], summary["n_known"])
     chart_availability(summary["intersections"])
     chart_lengths(summary["text_summary"])
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(report_text(summary, checks, sample_n), encoding="utf-8")
     print(json.dumps({
         "revision": REVISION, "source_rows": len(raw), "analytical_projects": len(projects),
         "winners": sum(p["outcome"] == "winner" for p in projects),
@@ -747,7 +578,8 @@ def main() -> int:
         "readme_content_all": summary["readme_content_count_all"],
         "empty_readme_records_all": summary["empty_readme_records_all"],
         "link_sample_projects": sample_n, "link_checks": len(checks),
-        "report": str(REPORT_PATH),
+        "feature_checks": feature_inventory(summary),
+        "results": str(EDA_RESULTS),
     }, ensure_ascii=False, indent=2))
     return 0
 

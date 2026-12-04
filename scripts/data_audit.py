@@ -2,7 +2,7 @@
 """Аудит закреплённой версии датасета Devpost.
 
 Читает локальный JSONL или загружает его из Hugging Face. Проверяет качество
-данных, сохраняет агрегаты и отчёт. Проверка Devpost ограничена четырьмя запросами.
+данных и сохраняет CSV со сводкой по событиям. Проверка Devpost ограничена четырьмя запросами.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
 from pathlib import Path
 
 from hackathon_ml.data.snapshot import DATASET, REVISION, known_outcome, read_jsonl, readme_repos
@@ -27,10 +26,8 @@ BASE_API = "https://datasets-server.huggingface.co/rows"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "data" / "raw" / f"{DATASET.split('/')[-1]}-{REVISION}.jsonl"
 CSV_PATH = ROOT / "results" / "audit" / "data_audit_summary.csv"
-REPORT_PATH = ROOT / "reports" / "data_audit_report.md"
 DEVPOST_CHECK_CACHE = ROOT / "data" / "raw" / f"devpost-spotcheck-{REVISION}.json"
 PAGE_SIZE = 100
-SOURCE_LAST_MODIFIED = "2026-04-28T04:55:48Z"
 MAX_DEVPOST_REQUESTS = 4
 
 
@@ -51,6 +48,7 @@ def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
     all_rows: list[dict] = []
     offset = 0
     expected_total = None
+    # API отдаёт данные страницами; offset — число уже полученных записей.
     while expected_total is None or offset < expected_total:
         query = urllib.parse.urlencode({
             "dataset": DATASET, "config": "all", "split": "train",
@@ -65,6 +63,7 @@ def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
         all_rows.extend(batch)
         offset += len(batch)
 
+    # Неполная загрузка не должна заменить локальный кэш.
     if expected_total is None or len(all_rows) != expected_total:
         raise RuntimeError(f"Incomplete HF response: got {len(all_rows)}, expected {expected_total}")
     with CACHE.open("w", encoding="utf-8", newline="\n") as f:
@@ -74,6 +73,7 @@ def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
 
 
 def is_missing(value) -> bool:
+    """Считает пропуском None и пустую строку; пустой список проверяется отдельно."""
     return value is None or (isinstance(value, str) and not value.strip())
 
 
@@ -97,6 +97,7 @@ def describe_type(value) -> str:
     """Описывает тип, рекурсивно учитывая поля словарей и элементы списков."""
     if value is None:
         return "null"
+    # bool — подкласс int, поэтому порядок этих двух проверок важен.
     if isinstance(value, bool):
         return "bool"
     if isinstance(value, str):
@@ -132,13 +133,10 @@ def text_leak_flags(row: dict) -> dict[str, bool]:
 
 
 def audit(rows: list[dict]) -> dict:
-    """Собирает статистику событий, схему, пропуски, дубликаты и признаки утечки.
-
-    В sample остаются исходные записи для локальной проверки меток;
-    публикуемые CSV содержат только агрегаты.
-    """
+    """Возвращает сводки качества данных и локальную выборку для проверки меток."""
     if not rows:
         raise RuntimeError("Dataset is empty")
+    # Группировка сохраняет порядок проектов; Counter возвращает 0 для отсутствующего класса.
     event_rows: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         event_rows[str(row.get("hackathon") or "UNKNOWN")].append(row)
@@ -167,6 +165,7 @@ def audit(rows: list[dict]) -> dict:
             "unique_github_link_repositories": len(set().union(*linked)) if linked else 0,
         })
 
+    # Поле может отсутствовать в части записей; учитываем объединение всех ключей.
     columns = sorted({key for row in rows for key in row})
     missing = {key: sum(is_missing(row.get(key)) for row in rows) for key in columns}
     blank_strings = {key: sum(isinstance(row.get(key), str) and not row[key].strip() for row in rows) for key in columns}
@@ -177,6 +176,7 @@ def audit(rows: list[dict]) -> dict:
     duplicate_id_groups = {k: v for k, v in id_counts.items() if v > 1}
     duplicate_url_groups = {k: v for k, v in url_counts.items() if v > 1}
 
+    # Считаем совпадения слов по типу текста и классу, без автоматического изменения меток.
     leak = Counter()
     leak_by_outcome = defaultdict(Counter)
     for row in rows:
@@ -186,6 +186,7 @@ def audit(rows: list[dict]) -> dict:
                 leak[name] += 1
                 leak_by_outcome[outcome(row)][name] += 1
 
+    # Для вложенных полей собираем все наблюдавшиеся типы, а не только тип первой строки.
     schema = {}
     for key in columns:
         observed = [r.get(key) for r in rows if key in r and r.get(key) is not None]
@@ -198,7 +199,7 @@ def audit(rows: list[dict]) -> dict:
         }
 
     # По одному проекту каждого класса из первых двух подходящих событий.
-    # Фиксированный seed сохраняет состав небольшой проверки при повторе.
+    # Фиксированный seed сохраняет состав проверки. Исходные строки sample остаются локальными.
     rng = random.Random(2118)
     sample = []
     for event in events:
@@ -289,138 +290,6 @@ def write_csv(stats: dict) -> None:
             writer.writerow(out)
 
 
-def md_table(headers: list[str], rows: list[list[object]]) -> str:
-    lines = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
-    lines.extend("| " + " | ".join(str(v).replace("|", "\\|") for v in row) + " |" for row in rows)
-    return "\n".join(lines)
-
-
-def write_report(stats: dict, source: dict, devpost_checks: list[dict]) -> None:
-    """Формирует Markdown-отчёт из уже рассчитанной статистики."""
-    event_table = md_table(
-        ["Хакатон", "Всего", "Победители", "Непобедители", "Неизвестно", "Доля побед среди известных",
-         "Пропуски results", "Проекты с GitHub URL", "Проекты с README", "Уникальные README-репозитории",
-         "Уникальные GitHub-репозитории"],
-        [[e["hackathon"], e["projects"], e["winner"], e["non_winner"], e["unknown_result"],
-          "UNKNOWN" if e["winner_share_known"] is None else f"{100 * e['winner_share_known']:.1f}%",
-          e["missing_results"], e["projects_with_github_links"], e["projects_with_readme"],
-          e["unique_readme_repositories"], e["unique_github_link_repositories"]]
-         for e in stats["event_stats"]])
-    schema_rows = [[k, ", ".join(v["types"]) or "UNKNOWN", v["nulls"], v["blank_strings"], v["empty_lists"]]
-                   for k, v in stats["schema"].items()]
-    group_rows = [[g["held_out_hackathon"], g["held_out_winners"], g["held_out_non_winners"],
-                   g["held_out_unknown"], "yes" if g["both_known_classes"] else "no"]
-                  for g in group_fold_feasibility(stats["event_stats"])]
-    check_rows = [[c["hackathon"], c["expected"], c["status"], c.get("observed") or "UNKNOWN", c["url"]]
-                  for c in devpost_checks]
-    generated = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    report = f'''# Data audit: twangodev/devpost-hacks
-
-## Краткий вывод
-
-**Вердикт: GO условно для metadata-only baseline; PIVOT для metadata + repository structure; STOP для metadata + LLM features сейчас.** В источнике 2 222 строки, но 61 строка `hacktech-by-caltech-2026` исключена из labels: dataset card говорит, что результаты не были опубликованы при сборе. Остаются 2 161 известных исходов в 8 событиях, каждое содержит оба класса. Это годится для пилотной group-based оценки, но не для сильных выводов о переносимости. Все четыре запроса Devpost получили HTTP 403; spot-check не подтвердил метки. Модели не обучались.
-
-**Дата аудита:** {generated}.
-**Источник:** [Hugging Face dataset](https://huggingface.co/datasets/{DATASET})
-**Закреплённая revision:** `{REVISION}`; Hugging Face API сообщает последнее изменение `{SOURCE_LAST_MODIFIED}`.
-**Rows API:** `https://datasets-server.huggingface.co/rows?dataset={DATASET}&config=all&split=train&revision={REVISION}`.
-**Source cache:** `../{Path(source['path']).as_posix()}` — исходные строки JSONL отдельно от кода; файл данных не коммитить.
-
-## Подтверждённые результаты
-
-- Строки: **{stats['n_rows']}**; уникальные `project_id`: **{stats['unique_project_ids']}**; точные дубликаты строк: **{stats['exact_duplicate_rows']}**.
-- Events: **{len(stats['events'])}**; known labels после исключения unreleased event: `{json.dumps(stats['label_counts'], ensure_ascii=False)}`.
-- Raw missing `results`: **{stats['missing'].get('results', 0)}**; raw missing `is_winner`: **{stats['missing'].get('is_winner', 0)}**. Полные поля не означают валидный target.
-- Повторные группы `project_id`: **{len(stats['duplicate_id_groups'])}**; повторные Devpost URL: **{len(stats['duplicate_url_groups'])}**.
-- Несовпадений булева `is_winner` с наличием слова `winner` в `results`: **{stats['winner_flag_result_conflicts']}**; это только грубая consistency-проверка.
-- Загружены строки закреплённой revision; GitHub репозитории не скачивались.
-
-## Сводка по hackathon
-
-`winner/non-winner` учитывают только known outcomes. `unknown_result` включает raw missing и результаты, withheld из-за статуса публикации. Доля winner рассчитана среди известных outcomes.
-
-{event_table}
-
-**Исход не опубликован при сборе:** `hacktech-by-caltech-2026`, 61 проект. В raw rows `results` заполнен, но карточка датасета указывает, что результаты не были объявлены на Devpost при сборе. Поэтому группа консервативно полностью исключена из целевой переменной. Raw пропусков `results` = {stats['missing'].get('results', 0)}; withheld по источнику = 61. Это разные случаи.
-
-### Схема и пропуски
-
-{md_table(['Поле', 'Наблюдаемые JSON-типы', 'Null', 'Пустые строки', 'Пустые списки'], schema_rows)}
-
-Null означает `None`; пустые строки и пустые списки показаны раздельно. Типы рекурсивно показывают вложенные list/struct поля в JSON-представлении, не заменяют Arrow schema.
-
-## GitHub
-
-`projects_with_github_links` — проекты с GitHub-ссылкой в `other_links`; `projects_with_readme` — проекты с непустым `readmes[].content`; `unique_readme_repositories` — уникальные embedded README repo; `unique_github_link_repositories` — уникальные нормализованные owner/repo из ссылок. Это разные определения. Внешняя доступность ссылок не проверялась; «доступный» здесь означает только README в pinned snapshot.
-
-По pinned raw rows число проектов с README = 1 354. Dataset card заявляет 1 358; расхождение **4 строки**. Использованы пересчитанные строки закреплённой revision; карточка может отражать другой snapshot или несовпадающий подсчёт. Причина расхождения UNKNOWN.
-
-## Проверка меток на Devpost
-
-Детерминированная выборка: по одному known winner и non-winner из первых двух по имени событий с обоими классами, максимум **4 страницы**. Запросы без авторизации, повторов и обхода антибот-защиты.
-
-{md_table(['Хакатон', 'Ожидалась метка', 'Статус', 'Наблюдение', 'URL'], check_rows) if check_rows else 'Страницы Devpost не проверялись.'}
-
-Все четыре запроса получили HTTP 403. Они не подтвердили и не опровергли labels; независимая проверка ground truth остаётся UNKNOWN. Запросы не повторялись.
-
-## Дубликаты и label consistency
-
-- Точные дубликаты сравнивались по SHA-256 канонического JSON.
-- Повторные `project_id` и нормализованные Devpost URL не обнаружены. Семантические дубли и одинаковые репозитории с разными ссылками отдельно не проверялись.
-- Ноль расхождений с грубым текстовым тестом не является подтверждением корректности Devpost-исходов.
-
-## Leakage screening
-
-Лексические индикаторы: `{json.dumps(stats['leak_counts'], ensure_ascii=False)}`. Поиск слов winner/winning/won/award/prize/finalist в `title/tagline/description`, README и `built_with`; `results` — target, поэтому не включается в screening признаков.
-
-Это screening, а не доказанная временная утечка. Исторические timestamps текстов отсутствуют; текст/README могли быть написаны или изменены после результатов (**UNKNOWN**). До прогноза необходимо определить cutoff и исключить target-derived `results` и тексты без подтверждённой временной доступности.
-
-## Group split по hackathon
-
-| Held-out event | Winners | Non-winners | Unknown | Есть оба известных класса |
-|---|---:|---:|---:|---|
-{chr(10).join('| ' + ' | '.join(map(str, row)) + ' |' for row in group_rows)}
-
-Остаётся **8** групп с обоими классами; HackTech 2026 withheld. `GroupKFold` допускает максимум 8 folds и не гарантирует стратификацию. Leave-one-event-out удерживает по одному событию, и все восемь held-out событий содержат оба класса. Это не заменяет оценки разброса между событиями: групп мало, доля winners различается. Ни модели, ни fold-метрики не рассчитывались.
-
-## GO / PIVOT / STOP
-
-| Сценарий | Решение | Почему |
-|---|---|---|
-| Metadata-only baseline | **GO условно** | 2 161 known labels / 8 событий с обоими классами. Исключить HackTech 2026, зафиксировать cutoff, проверить доступность каждого признака на этот момент и заранее определить event-group split. Вывод ограничить этим набором. |
-| Metadata + repository structure | **PIVOT** | README содержится только для поднабора; event/class coverage на общем A vs A+B subset надо посчитать до моделей. Внешняя GitHub доступность не проверена. Массовая загрузка repo не нужна. |
-| Metadata + LLM features | **STOP сейчас** | Временная доступность текстов сомнительна, leakage не разрешён, value B ещё неизвестна; LLM не исправит малое число независимых событий. API не запускался. |
-
-**Ответ на главный вопрос:** для ограниченного metadata-only пилотного ML — **достаточно по объёму, условно**; качество labels независимой верификацией **не подтверждено** (четыре HTTP 403). Для обобщения на «все хакатоны» — **нет**. Repository-structure сравнительная ветка ждёт общего subset audit.
-
-## Воспроизведение
-
-Python 3.10+; только standard library, установка пакетов не нужна.
-
-```bash
-python scripts/data_audit.py
-```
-
-Скрипт запрашивает Hugging Face rows API с revision `{REVISION}` и кэширует JSONL в `../data/raw/`. Повторный запуск использует cache. Для повторной загрузки той же revision:
-
-```bash
-python scripts/data_audit.py --refresh
-```
-
-Сводка записывается в `../results/audit/data_audit_summary.csv`; этот отчёт генерируется в `../reports/data_audit_report.md`. Spot-check ограничен четырьмя запросами и сохраняется в pinned cache; при повторе новые Devpost-запросы не отправляются. `--no-devpost-check` пропускает их.
-
-## Ограничения
-
-1. Devpost spot-check не дал подтверждения из-за HTTP 403.
-2. GitHub URL availability не проверялась; embedded README — только сохранённый снимок.
-3. Duplicate audit точный; семантические повторы не искались.
-4. Leakage screening лексический; временные метки текста отсутствуют.
-5. Модели, метрики, power/calibration не оценивались.
-'''
-    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(report, encoding="utf-8")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true", help="загрузить закреплённую версию заново вместо использования кэша")
@@ -431,12 +300,12 @@ def main() -> int:
     checks = [] if args.no_devpost_check else verify_devpost(stats["sample"])
     stats["devpost_checks"] = checks
     write_csv(stats)
-    write_report(stats, source, checks)
     print(json.dumps({
         "revision": REVISION, "rows": stats["n_rows"], "unique_project_ids": stats["unique_project_ids"],
         "events": len(stats["events"]), "labels": stats["label_counts"],
         "exact_duplicate_rows": stats["exact_duplicate_rows"], "devpost_requests": len(checks),
-        "cache": source["path"], "report": str(REPORT_PATH), "summary": str(CSV_PATH),
+        "cache": source["path"], "summary": str(CSV_PATH),
+        "events_with_both_classes": sum(group["both_known_classes"] for group in group_fold_feasibility(stats["event_stats"])),
     }, ensure_ascii=False, indent=2))
     return 0
 
