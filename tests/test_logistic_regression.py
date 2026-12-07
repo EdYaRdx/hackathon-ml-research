@@ -1,8 +1,7 @@
-"""Отдельные проверки будущей модели; сейчас ожидается NotImplementedError.
+"""Математические проверки NumPy-модели и ошибки входных данных.
 
-Запуск: python -m pytest tests/logistic_regression_checks.py -q
+Запуск: python -m pytest tests/test_logistic_regression.py -q
 Одна проверка: добавьте -k sigmoid (или часть другого имени).
-Имя файла намеренно не входит в стандартный поиск pytest.
 """
 import numpy as np
 import pytest
@@ -115,3 +114,54 @@ def test_matches_sklearn_on_fixed_data():
     own_loss = loss_and_gradients(X, y, model.coef_[0], float(model.intercept_[0]), l2)[0]
     reference_loss = loss_and_gradients(X, y, reference.coef_[0], float(reference.intercept_[0]), l2)[0]
     assert own_loss == pytest.approx(reference_loss, abs=1e-5)
+
+
+def test_refit_resets_state_and_records_initial_loss():
+    X, y = small_data()
+    model = NumpyLogisticRegression(max_iter=3, tol=0.)
+    model.fit(X, y)
+    expected_weights = model.coef_.copy()
+    expected_history = model.loss_history_.copy()
+    model.coef_[:] = 99.
+    model.fit(X, y)
+    np.testing.assert_array_equal(model.coef_, expected_weights)
+    assert model.loss_history_ == expected_history
+    assert model.loss_history_[0] == pytest.approx(np.log(2))
+    assert len(model.loss_history_) == model.n_iter_ + 1 == 4
+    assert model.stop_reason_ == "max_iter" and not model.converged_
+
+
+def test_loss_stop_and_probability_tie():
+    model = NumpyLogisticRegression(tol=0.).fit(np.zeros((4, 2)), [0, 1, 0, 1])
+    assert model.n_iter_ == 1 and model.converged_
+    assert model.stop_reason_ == "loss_change"
+    np.testing.assert_array_equal(model.predict_proba([[0., 0.]]), [[0.5, 0.5]])
+    np.testing.assert_array_equal(model.predict([[0., 0.]]), [0])
+
+
+def test_invalid_training_arrays_raise_clear_errors():
+    X, y = small_data()
+    invalid = [(np.empty((0, 2)), []), (np.full_like(X, np.nan), y),
+               (X, y[:, None]), (X, y[:-1]), (X, np.full_like(y, 2)),
+               (X, np.zeros_like(y))]
+    for features, labels in invalid:
+        with pytest.raises(ValueError):
+            NumpyLogisticRegression().fit(features, labels)
+
+
+def test_invalid_parameters_raise_clear_errors():
+    X, y = small_data()
+    for parameters in [{"learning_rate": 0}, {"learning_rate": np.inf},
+                       {"max_iter": 1.5}, {"max_iter": True}, {"l2": -1}, {"tol": -1}]:
+        with pytest.raises(ValueError):
+            NumpyLogisticRegression(**parameters).fit(X, y)
+
+
+def test_prediction_requires_fit_and_same_features():
+    X, y = small_data()
+    model = NumpyLogisticRegression()
+    with pytest.raises(ValueError, match="fit"):
+        model.predict_proba(X)
+    model.fit(X, y)
+    with pytest.raises(ValueError, match="признаков"):
+        model.predict_proba(np.zeros((2, 3)))
