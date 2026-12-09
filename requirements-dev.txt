@@ -1,7 +1,9 @@
-# Python 3.12; direct dependencies verified in the coursework environment.
+# Python 3.12; прямые зависимости проверены в учебном окружении.
 -r requirements-ml.txt
 matplotlib==3.11.2
 ipykernel==7.4.0
+ipython==9.19.1
+pygments==2.21.0
 nbclient==0.11.0
 nbformat==5.11.1
 pytest==9.2.0

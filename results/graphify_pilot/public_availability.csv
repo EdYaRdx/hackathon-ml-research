@@ -1,0 +1,7 @@
+pilot_id,hackathon,status,historical_available,cutoff_utc,commit_date,staged_code_files,skipped_by_caps,archive_bytes,fetch_seconds
+public-01,cal-hacks-12-0,ok,True,2025-10-26T16:30:00Z,2025-10-26T12:41:07Z,70,0,160988,1.6808255999931134
+public-02,cal-hacks-12-0,ok,True,2025-10-26T16:30:00Z,2025-10-26T16:21:26Z,80,0,723741,1.5464459999930114
+public-03,treehacks-2024,failed,,2024-02-18T17:00:00Z,,,,,0.3320831999881193
+public-04,treehacks-2024,ok,True,2024-02-18T17:00:00Z,2024-02-18T16:10:08Z,21,0,2151169,1.5452727999654599
+public-05,treehacks-2025,ok,True,2025-02-16T19:00:00Z,2025-02-16T10:58:08Z,5,0,217043,1.4013028999906965
+public-06,treehacks-2025,ok,True,2025-02-16T19:00:00Z,2025-02-16T16:43:12Z,18,0,311480,1.4170799999847077

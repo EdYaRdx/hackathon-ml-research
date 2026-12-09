@@ -43,16 +43,19 @@ def test_jsonl_keeps_unicode_line_separators_inside_records(tmp_path):
         read_jsonl(source, expected_rows=3)
 
 
-def test_baseline_loader_rejects_replaced_ids_with_the_same_row_count(tmp_path, monkeypatch):
-    # Проверка подмены ID без полного исходного датасета.
+@pytest.mark.parametrize("column", ["project_id", "outcome", "hackathon"])
+def test_baseline_loader_rejects_source_mismatches(tmp_path, monkeypatch, column):
+    # Подмены сохраняют число строк и победителей, а перестановка событий — их состав.
     source = tmp_path / "sample.jsonl"
     records = [
-        {"project_id": "p0", "hackathon": "a", "built_with": ["Python"]},
-        {"project_id": "p1", "hackathon": "a", "built_with": []},
+        {"project_id": "p0", "hackathon": "a", "built_with": ["Python"],
+         "results": "prize", "is_winner": True},
+        {"project_id": "p1", "hackathon": "b", "built_with": [],
+         "results": "submitted", "is_winner": False},
         {"project_id": "p2", "hackathon": "hacktech-by-caltech-2026", "built_with": []},
     ]
     source.write_text("\n".join(json.dumps(row) for row in records), encoding="utf-8")
-    table = pd.DataFrame({"project_id": ["p0", "p1"], "hackathon": ["a", "a"],
+    table = pd.DataFrame({"project_id": ["p0", "p1"], "hackathon": ["a", "b"],
                           "outcome": ["winner", "non_winner"]})
     analytical = tmp_path / "analytical.csv"
     table.to_csv(analytical, index=False)
@@ -63,9 +66,12 @@ def test_baseline_loader_rejects_replaced_ids_with_the_same_row_count(tmp_path, 
     assert counts == {"source_rows": 3, "project_rows": 2}
     assert list(loaded.technology_tags) == [("python",), ()]
     assert list(loaded.is_winner) == [1, 0]
-    table.loc[1, "project_id"] = "replacement"
+    if column == "project_id":
+        table.loc[1, column] = "replacement"
+    else:
+        table[column] = table[column].iloc[::-1].to_numpy()
     table.to_csv(analytical, index=False)
-    with pytest.raises(RuntimeError, match="exactly match"):
+    with pytest.raises(RuntimeError, match="exactly match" if column == "project_id" else "match the source"):
         baseline.load_data(source, analytical)
 
 

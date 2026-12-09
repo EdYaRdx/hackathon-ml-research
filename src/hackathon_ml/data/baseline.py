@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import pandas as pd
 
-from hackathon_ml.data.snapshot import UNPUBLISHED_EVENTS, read_jsonl
+from hackathon_ml.data.snapshot import UNPUBLISHED_EVENTS, known_outcome, read_jsonl
 from hackathon_ml.features.technology import normalize_and_screen_tags
 
 EXPECTED_ROWS = 2161
@@ -36,6 +36,17 @@ def load_data(pinned_jsonl: Path, analytical_csv: Path) -> tuple[pd.DataFrame, d
                     if row.get("hackathon") not in UNPUBLISHED_EVENTS}
     if set(analytical["project_id"].astype(str)) != expected_ids:
         raise RuntimeError("Analytical project IDs must exactly match the eligible source IDs")
+
+    # Совпадение ID и числа победителей не обнаружит перестановку меток или событий.
+    # Индекс по ID позволяет сверить каждую строку за O(S+A), а не искать её перебором:
+    # S — число исходных записей, A — число строк аналитической таблицы.
+    source_by_id = {str(row["project_id"]): row for row in source_records}
+    for row in analytical.itertuples(index=False):
+        source_row = source_by_id[str(row.project_id)]
+        if (pd.isna(row.hackathon) or pd.isna(row.outcome)
+                or row.hackathon != source_row.get("hackathon")
+                or row.outcome != known_outcome(source_row)):
+            raise RuntimeError("Analytical hackathon/outcome must match the source for every project_id")
 
     # Из источника берём только ключ и технологии, исключая тексты и результаты.
     source_features = pd.DataFrame([

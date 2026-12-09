@@ -1,0 +1,3 @@
+scenario,requests,input_tokens,output_token_cap,input_rub_per_million,output_rub_per_million,estimated_rub_no_retries,paid_requests_executed
+three_readmes_gpt41mini,3,9309,3072,48.92,195.69,1.05655596,0
+eligible_readmes_gpt41mini,1354,2486406,1386496,48.92,195.69,392.95838376,0

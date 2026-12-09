@@ -36,8 +36,7 @@ def binary_cross_entropy(y: np.ndarray, logits: np.ndarray) -> float:
 
 
 def loss_and_gradients(
-    X: np.ndarray, y: np.ndarray, weights: np.ndarray, bias: float, l2: float = 0.0,
-) -> tuple[float, np.ndarray, float]:
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray, bias: float, l2: float = 0.0,) -> tuple[float, np.ndarray, float]:
     """Возвращает loss, градиент весов (D,) и градиент смещения."""
     X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float)
