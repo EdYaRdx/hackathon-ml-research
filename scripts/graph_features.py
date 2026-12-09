@@ -51,6 +51,7 @@ def validate_graph(graph: dict) -> tuple[dict, list[dict]]:
 
 def extract_graph_features(
     graph_path: Path, source_root: Path | None, parser_log: Path | None,
+    warning_review: Path | None = None,
 ) -> dict:
     """Возвращает признаки и диагностику, сохраняя неизвестное как None.
 
@@ -92,11 +93,31 @@ def extract_graph_features(
                   parser_log_sha256=hashlib.sha256(log.encode()).hexdigest(),
                   files_without_symbols=sum(map(int, no_symbols)), syntax_error_files=sum(map(int, syntax_errors)),
                   parser_log_nonempty=bool(log.strip()))
-    # Первый эксперимент использует строгий критерий: любой диагностический вывод
-    # требует ручного разбора. Предупреждение не доказывает ошибку кода проекта.
-    if log.strip():
+    review = None
+    if warning_review is not None:
+        review = json.loads(warning_review.read_text(encoding="utf-8"))
+        expected = {key: result[key] for key in ["graph_sha256", "source_tree_sha256", "parser_log_sha256"]}
+        expected.update(graphify_version=GRAPHIFY_VERSION, files_checked=len(files))
+        if not isinstance(review, dict) or any(review.get(k) != v for k, v in expected.items()):
+            raise ValueError("Проверка предупреждений не соответствует графу, исходникам или логу")
+        if type(review.get("syntax_error_files")) is not int or review["syntax_error_files"] < 0:
+            raise ValueError("В проверке нужно целое неотрицательное syntax_error_files")
+        result.update(warning_review_verified=True, review_syntax_error_files=review["syntax_error_files"])
+    # Ошибку синтаксического разбора нельзя отменить хорошими ML-метриками.
+    if result["syntax_error_files"] or review is not None and review["syntax_error_files"]:
+        result["exclusion_reason"] = "syntax_parse_incomplete"
+        return result
+    # No-symbols бывает у корректного bootstrap/config или пакета с re-export.
+    # Пропускаем только этот известный тип и только после привязанной к входам
+    # отдельной проверки всех файлов, не использующей ML; произвольный stderr остаётся блокирующим.
+    lines = [line for line in log.splitlines() if line.strip()]
+    neutral_only = bool(lines) and all(re.match(r"^\s*warning: \d+ code file\(s\) yielded no symbols ", line) for line in lines)
+    benign_review = (review is not None and type(review.get("benign_symbol_free_files")) is int
+                     and review["benign_symbol_free_files"] == result["files_without_symbols"])
+    if lines and not (neutral_only and benign_review):
         result["exclusion_reason"] = "parser_diagnostics_require_review"
         return result
+    result["symbol_free_warning_reviewed"] = bool(lines)
     local = {key: n for key, n in index.items() if n.get("_origin") == "ast"
              and n.get("file_type") == "code" and n.get("source_file") in inventory}
     graph_files = {n["source_file"] for n in index.values() if n.get("_origin") == "ast"
@@ -148,9 +169,10 @@ def main() -> None:
     parser.add_argument("graph", type=Path)
     parser.add_argument("--source-root", type=Path, help="тот же snapshot, на котором построен граф")
     parser.add_argument("--parser-log", type=Path, help="сохранённый stderr именно этого запуска Graphify")
+    parser.add_argument("--warning-review", type=Path, help="проверка синтаксиса/предупреждений с хешами этих входов")
     parser.add_argument("--output", type=Path, help="JSON с шестью признаками и диагностикой")
     args = parser.parse_args()
-    result = extract_graph_features(args.graph, args.source_root, args.parser_log)
+    result = extract_graph_features(args.graph, args.source_root, args.parser_log, args.warning_review)
     text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

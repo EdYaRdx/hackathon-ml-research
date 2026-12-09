@@ -77,3 +77,26 @@ def test_invalid_graph_contract_is_rejected(tmp_path, problem):
     path.write_text(json.dumps(graph), encoding="utf-8")
     with pytest.raises(ValueError):
         extract_graph_features(path, source, log)
+
+
+@pytest.mark.parametrize("problem", ["benign", "syntax_error", "stale_hash"])
+def test_symbol_free_warning_needs_matching_independent_review(tmp_path, problem):
+    _, path, source, log = small_graph(tmp_path)
+    log.write_text("warning: 1 code file(s) yielded no symbols (0 MB) — entrypoint", encoding="utf-8")
+    blocked = extract_graph_features(path, source, log)
+    assert not blocked["usable_for_ml"]
+    review = {key: blocked[key] for key in ["graph_sha256", "source_tree_sha256", "parser_log_sha256"]}
+    review.update(graphify_version="0.9.129", files_checked=2, syntax_error_files=int(problem == "syntax_error"),
+                  benign_symbol_free_files=1)
+    if problem == "stale_hash":
+        review["graph_sha256"] = "outdated"
+    review_path = tmp_path / "review.json"
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    if problem == "stale_hash":
+        with pytest.raises(ValueError):
+            extract_graph_features(path, source, log, review_path)
+    else:
+        result = extract_graph_features(path, source, log, review_path)
+        assert result["usable_for_ml"] == (problem == "benign")
+        if problem == "syntax_error":
+            assert all(result[name] is None for name in functions["FEATURES"])

@@ -1,0 +1,6 @@
+case,files_checked,raw_cst_error_files,graphify_parse_error_files,symbol_free_warnings,python_package_doc_or_import,configuration,entrypoint,event_or_data_script,python_other
+public-01,70,1,1,11,7,2,1,0,1
+public-02,80,4,4,1,0,1,0,0,0
+public-04,21,0,0,3,0,1,1,1,0
+public-05,5,0,0,4,0,0,0,4,0
+public-06,18,0,0,0,0,0,0,0,0

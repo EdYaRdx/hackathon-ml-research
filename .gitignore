@@ -29,3 +29,6 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+
+# Локальная практика может содержать исходные записи в outputs.
+/notebooks/00_data_exploration*.ipynb

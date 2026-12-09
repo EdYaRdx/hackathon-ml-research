@@ -1,0 +1,10 @@
+variant,metadata_columns,min_tag_train_frequency,C,sklearn_max_iter,sklearn_tol,threshold,outer_folds,inner_folds,base_commit
+control,9,1,1.0,1000,1e-08,0.5,8,7,d5e42bb
+control,9,1,0.1,1000,1e-08,0.5,8,7,d5e42bb
+control,9,1,10.0,1000,1e-08,0.5,8,7,d5e42bb
+compact,5,1,1.0,1000,1e-08,0.5,8,7,d5e42bb
+compact,5,1,0.1,1000,1e-08,0.5,8,7,d5e42bb
+compact,5,1,10.0,1000,1e-08,0.5,8,7,d5e42bb
+compact_min_df3,5,3,1.0,1000,1e-08,0.5,8,7,d5e42bb
+compact_min_df3,5,3,0.1,1000,1e-08,0.5,8,7,d5e42bb
+compact_min_df3,5,3,10.0,1000,1e-08,0.5,8,7,d5e42bb
