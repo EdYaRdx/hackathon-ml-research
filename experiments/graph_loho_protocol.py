@@ -1,0 +1,105 @@
+"""Freeze an A2 manifest and common LOHO splits without fitting any ML model."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from hackathon_ml.data.baseline import load_data
+from hackathon_ml.evaluation.splits import split_event
+from hackathon_ml.features.metadata import metadata_values
+
+MIN_EVENTS, MIN_PROJECTS, MIN_PER_CLASS = 4, 20, 5
+MODEL_SPECS = {
+    "dummy_prior": {"strategy": "prior"},
+    "lr_original": {"features": "technology + 9 metadata", "C": 1, "solver": "lbfgs", "max_iter": 1000},
+    "lr_graph_aggregates": {"features": "same tabular + six graph aggregates", "C": 1, "solver": "lbfgs", "max_iter": 1000},
+    "gin": {"features": "file graph"},
+    "gin_tabular": {"features": "file graph + same tabular"},
+    "pooling_control": {"features": "same file features, no message passing"},
+}
+GRAPH_TRAINING = {"hidden": 32, "layers": 2, "pool": "mean", "loss": "BCEWithLogitsLoss", "optimizer": "Adam",
+                  "lr": .001, "epochs": 30, "batch_size": 16, "seeds": [7, 17, 29],
+                  "primary_projection": "imports", "sensitivity_projection": "imports + direct AST calls"}
+FEATURE_CONTRACT = {
+    "tabular": {"technology": "encode_technology_fold", "metadata": "encode_metadata_fold", "fit": "outer_train_projects"},
+    "graph_aggregates": {"count": 6, "transform": "log1p then population z-score over outer_train_projects",
+                         "call_policy": "historical all local AST calls; not matched to GIN edge information"},
+    "file_graphs": {"file_features": True, "language": "fixed one-hot by suffix",
+                    "numeric_order": ["bytes", "lines", "functions", "classes"],
+                    "transform": "log1p then population z-score over outer_train_files",
+                    "zero_variance_scale": 1, "missing_source": "reject"},
+    "topology_contrast": ["gin", "pooling_control"],
+    "gin_tabular_attribution": "joint input comparison; no isolated effect of message passing with tabular inputs",
+}
+
+
+def digest_ids(ids: list[str]) -> str:
+    return sha256(json.dumps(ids, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--manifest", type=Path, required=True)
+    p.add_argument("--source", type=Path, required=True)
+    p.add_argument("--analytical", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    args = p.parse_args()
+    if args.output.exists():
+        p.error("Use a new local protocol path")
+    if not args.output.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "data"):
+        p.error("Protocol with project IDs must stay under ignored data/")
+    raw = args.manifest.read_bytes()
+    manifest = json.loads(raw)
+    if "a2" not in manifest["summary"]:
+        p.error("Expected the versioned A2 manifest")
+    rows = [r for r in manifest["rows"] if r["retrospective_eligible"]]
+    for key in ("project_id", "repo_id", "sha", "source_tree_sha256"):
+        keys = [r[key] for r in rows]
+        if any(not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError(f"Retrospective cohort has missing or repeated {key}")
+    projects, _ = load_data(args.source, args.analytical)
+    projects = projects.set_index("project_id", drop=False)
+    identity = {r["project_id"]: r for r in rows}
+    common = projects.loc[sorted(identity)].reset_index(drop=True)
+    for row in common.itertuples(index=False):
+        source = identity[row.project_id]
+        if row.hackathon != source["hackathon"] or row.outcome != source["outcome"] or source["strict_eligible"]:
+            raise ValueError("Inconsistent event, label or availability claim for an A2 row")
+    metadata_values(common)  # schema and completeness only; no fit or learned preprocessing
+    counts = Counter((r["hackathon"], r["outcome"]) for r in rows)
+    coverage = {e: {y: counts[e, y] for y in ("winner", "non_winner")} for e in sorted(common["hackathon"].unique())}
+    events = [e for e, c in coverage.items() if sum(c.values()) >= MIN_PROJECTS and min(c.values()) >= MIN_PER_CLASS]
+    if events != manifest["summary"]["eligible_events"]:
+        raise ValueError("Manifest coverage gate disagrees with joined labels")
+    mode = "primary_ready" if len(events) >= MIN_EVENTS else "exploratory_proposal_only"
+    folds = []
+    candidate = common.loc[common["hackathon"].isin(events)]
+    for event in events if len(events) >= 2 else ():
+        train, test = split_event(candidate, event)
+        train_ids = sorted(train["project_id"])
+        test_ids = sorted(test["project_id"])
+        folds.append({"heldout_event": event, "train_ids": train_ids, "test_ids": test_ids,
+                      "train_sha256": digest_ids(train_ids), "test_sha256": digest_ids(test_ids)})
+    expected_ids = sorted(candidate["project_id"])
+    if folds and sorted(pid for fold in folds for pid in fold["test_ids"]) != expected_ids:
+        raise RuntimeError("LOHO holdouts do not partition the frozen experiment candidates")
+    result = {"scenario": "retrospective_association", "mode": mode, "strict_forecasting": False,
+              "manifest_sha256": sha256(raw).hexdigest(), "coverage": coverage, "retrospective_projects": len(rows),
+              "source_sha256": sha256(args.source.read_bytes()).hexdigest(),
+              "analytical_sha256": sha256(args.analytical.read_bytes()).hexdigest(),
+              "events": events, "comparison_projects": len(expected_ids), "folds": folds,
+              "models": MODEL_SPECS, "feature_contract": FEATURE_CONTRACT, "graph_training": GRAPH_TRAINING,
+              "model_fits_run": False}
+    args.output.parent.mkdir(exist_ok=True, parents=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False) as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    Path(f.name).replace(args.output)
+    print(mode, "retrospective", len(rows), "frozen comparison (if approved)", len(expected_ids), "events", events)
+
+
+if __name__ == "__main__":
+    main()
