@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import re
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
@@ -18,6 +19,7 @@ import psutil
 
 from graph_corpus_inputs import (Candidate, Excluded, REPO_NAME, download_archive, github, load_candidates,
                                  pick_commit, stage_archive, utc)
+from graph_features import extract_graph_features
 
 HERE = Path(__file__).resolve().parent
 PARSER_TIMEOUT = 60
@@ -53,10 +55,12 @@ def checked_object(path: Path, expected: dict) -> dict:
     if any(record[key] != value for key, value in expected.items()):
         raise ValueError(f"Snapshot cache identity mismatch: {path.name}")
     if record.get("graph_sha256"):
-        parser_log = (path / "parser.log").read_text(encoding="utf-8")
-        if (digest(path / "graph.json") != record["graph_sha256"] or
-                sha256(parser_log.encode()).hexdigest() != record["parser_log_sha256"] or
-                not (path / "source").is_dir()):
+        warning = path / "warning_review.json"
+        verified = extract_graph_features(path / "graph.json", path / "source", path / "parser.log",
+                                          warning if warning.is_file() else None)
+        if (any(verified.get(key) != record.get(key) for key in
+                ("graph_sha256", "parser_log_sha256", "source_tree_sha256"))
+                or record["usable_for_ml"] and not verified["usable_for_ml"]):
             raise ValueError(f"Snapshot cache artifact mismatch: {path.name}")
     return record
 
@@ -107,7 +111,10 @@ def run_worker(python: Path, item: Path) -> dict:
 
 def snapshot(record: dict, boundary: dict, path: Path) -> None:
     if path.is_file():
-        record.update(read_json(path))
+        cached = read_json(path)
+        if any(cached[key] != record[key] for key in ("rank", "project_id", "hackathon", "outcome", "declared_repos", "cutoff")):
+            raise ValueError(f"Cached snapshot candidate mismatch at rank {record['rank']}")
+        record.update(cached)
         return
     slug = record["declared_repos"][0]
     started = time.perf_counter()
@@ -158,18 +165,22 @@ def collect(rank: int, candidate: Candidate, owners: dict, boundaries: dict,
             run: Path, objects: Path, python: Path, recipe: str) -> tuple[dict, bool]:
     checkpoint = run / f"{rank:05d}.json"
     snapshot_path = run / f"{rank:05d}.snapshot.json"
+    boundary = boundaries[candidate.hackathon]
+    identity = {"rank": rank, "project_id": candidate.project_id, "hackathon": candidate.hackathon,
+                "outcome": candidate.outcome, "declared_repos": list(candidate.repos), "cutoff": boundary}
     if checkpoint.is_file():
         previous = read_json(checkpoint)
+        if any(previous[key] != value for key, value in identity.items()):
+            raise ValueError(f"Candidate checkpoint mismatch at rank {rank}")
         if previous["status"] != "retryable":
             if previous.get("object"):
-                checked_object(objects / previous["object"], {"repo_id": previous["repo_id"],
-                                                               "sha": previous["sha"], "recipe": recipe})
+                artifact = checked_object(objects / previous["object"], {"repo_id": previous["repo_id"],
+                                                                        "sha": previous["sha"], "recipe": recipe})
+                if previous.get("graph_sha256") != artifact.get("graph_sha256"):
+                    raise ValueError(f"Candidate graph hash mismatch at rank {rank}")
             return previous, True
-    boundary = boundaries[candidate.hackathon]
-    record = {"rank": rank, "project_id": candidate.project_id, "hackathon": candidate.hackathon,
-              "outcome": candidate.outcome, "declared_repos": candidate.repos, "cutoff": boundary,
-              "historical_commit_found": False, "historical_eligible": False, "strict_eligible": False,
-              "repository_available": False}
+    record = {**identity, "historical_commit_found": False, "historical_eligible": False,
+              "strict_eligible": False, "repository_available": False}
     start = time.perf_counter()
     try:
         if any(len(owners[slug]) > 1 for slug in candidate.repos):
@@ -240,6 +251,7 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, default=Path("data/graph_corpus"))
     parser.add_argument("--graphify-python", type=Path, required=True)
     parser.add_argument("--limit", type=int, required=True, help="Cumulative prefix, not number of additional candidates")
+    parser.add_argument("--resume-run", help="Continue a previous run after a collector-only update")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
     candidates, owners, labeled = load_candidates(args.source)
@@ -266,6 +278,17 @@ def main() -> None:
                "pipeline_sha256": digest(Path(__file__)), "recipe": recipe}
     run_key = sha256(json.dumps(lineage, sort_keys=True).encode()).hexdigest()[:20]
     run = args.cache.resolve() / "runs" / run_key
+    if args.resume_run is not None:
+        if not re.fullmatch(r"[a-f0-9]{20}", args.resume_run):
+            parser.error("--resume-run requires a run ID")
+        previous_run = run.parent / args.resume_run
+        summaries = [p for p in previous_run.glob("summary-*.json") if p.stem.removeprefix("summary-").isdigit()]
+        if not summaries:
+            parser.error("--resume-run requires a previously completed prefix")
+        previous = read_json(max(summaries, key=lambda p: int(p.stem.removeprefix("summary-"))))["lineage"]
+        if any(previous[key] != lineage[key] for key in ("source_sha256", "cutoffs_sha256", "recipe")):
+            parser.error("--resume-run does not match the dataset, cutoff or graph recipe")
+        run_key, run = args.resume_run, previous_run
     objects = args.cache.resolve() / "objects" / recipe
     run.mkdir(parents=True, exist_ok=True)
     objects.mkdir(parents=True, exist_ok=True)
