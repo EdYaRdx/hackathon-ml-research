@@ -9,8 +9,8 @@ from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
-import subprocess
 import re
+import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
@@ -19,7 +19,7 @@ import psutil
 
 from graph_corpus_inputs import (Candidate, Excluded, REPO_NAME, download_archive, github, load_candidates,
                                  pick_commit, stage_archive, utc)
-from graph_features import extract_graph_features
+from graph_features import FEATURES, extract_graph_features
 
 HERE = Path(__file__).resolve().parent
 PARSER_TIMEOUT = 60
@@ -65,6 +65,30 @@ def checked_object(path: Path, expected: dict) -> dict:
     return record
 
 
+def completed_features(item: Path) -> dict:
+    preliminary = read_json(item / "features.json")
+    log = item / "parser.log"
+    if sha256(log.read_text(encoding="utf-8").encode()).hexdigest() == preliminary["parser_log_sha256"]:
+        return preliminary
+    # A shutdown warning may arrive after the worker's own qualification.
+    # A review bound to the earlier log cannot attest to the final one.
+    final = extract_graph_features(item / "graph.json", item / "source", log)
+    warning = item / "warning_review.json"
+    if warning.is_file():
+        warning.rename(item / "warning_review_pre_exit.json")
+    if not preliminary["usable_for_ml"]:
+        final.update({key: None for key in FEATURES})
+        final.update(usable_for_ml=False, exclusion_reason=preliminary["exclusion_reason"])
+    for key in ("cst_checked_files", "cst_error_files", "graph_nodes", "graph_edges", "graph_bytes"):
+        if key in preliminary:
+            final[key] = preliminary[key]
+    return {**final, "parser_log_after_exit_changed": True}
+
+
+def exceeds_windows_path(path: Path) -> bool:
+    return os.name == "nt" and len(str(path).encode("utf-16-le")) // 2 >= 260
+
+
 def run_worker(python: Path, item: Path) -> dict:
     environment = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     environment["PYTHONHASHSEED"] = "0"
@@ -106,7 +130,7 @@ def run_worker(python: Path, item: Path) -> dict:
     if limit_reason or child.returncode:
         return {**stats, "usable_for_ml": False,
                 "exclusion_reason": limit_reason or "graphify_process_failed"}
-    return {**stats, **read_json(item / "features.json")}
+    return {**stats, **completed_features(item)}
 
 
 def snapshot(record: dict, boundary: dict, path: Path) -> None:
@@ -149,7 +173,17 @@ def graph_object(record: dict, directory: Path, python: Path, recipe: str) -> di
         started = time.perf_counter()
         try:
             archive = download_archive(record["resolved_repo"], record["sha"])
-            stats = stage_archive(archive, item / "source")
+            source = item / "source"
+            try:
+                stats = stage_archive(archive, source)
+            except OSError as exc:
+                if (exc.filename and exceeds_windows_path(Path(exc.filename))
+                        and (isinstance(exc, FileNotFoundError) or getattr(exc, "winerror", 0) == 206)):
+                    raise Excluded("archive_windows_path_limit") from None
+                raise
+            if any(exceeds_windows_path(destination / "source" / entry.relative_to(source))
+                   for entry in source.rglob("*")):
+                raise Excluded("archive_windows_path_limit")
         finally:
             record["archive_seconds"] = time.perf_counter() - started
         stats.update(identity, archive_seconds=record["archive_seconds"], **run_worker(python, item))
@@ -174,10 +208,18 @@ def collect(rank: int, candidate: Candidate, owners: dict, boundaries: dict,
             raise ValueError(f"Candidate checkpoint mismatch at rank {rank}")
         if previous["status"] != "retryable":
             if previous.get("object"):
-                artifact = checked_object(objects / previous["object"], {"repo_id": previous["repo_id"],
-                                                                        "sha": previous["sha"], "recipe": recipe})
-                if previous.get("graph_sha256") != artifact.get("graph_sha256"):
-                    raise ValueError(f"Candidate graph hash mismatch at rank {rank}")
+                try:
+                    artifact = checked_object(objects / previous["object"], {"repo_id": previous["repo_id"],
+                                                                            "sha": previous["sha"], "recipe": recipe})
+                    if previous.get("graph_sha256") != artifact.get("graph_sha256"):
+                        raise ValueError(f"Candidate graph hash mismatch at rank {rank}")
+                except (ValueError, FileNotFoundError):
+                    # Preserve the old checkpoint for audit, but never publish it as a valid object.
+                    previous.update({key: None for key in FEATURES})
+                    previous.update(previous_exclusion_reason=previous.get("exclusion_reason"),
+                                    status="excluded", usable_for_ml=False, exclusion_reason="cache_artifact_mismatch",
+                                    graph_sha256=None, source_tree_sha256=None)
+                    return previous, False
             return previous, True
     record = {**identity, "historical_commit_found": False, "historical_eligible": False,
               "strict_eligible": False, "repository_available": False}
