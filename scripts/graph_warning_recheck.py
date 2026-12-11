@@ -7,7 +7,8 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from importlib import import_module
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 from tempfile import NamedTemporaryFile
 import warnings
@@ -15,7 +16,7 @@ import warnings
 from graph_features import EXCLUDED, FEATURES, SUFFIXES, extract_graph_features, validate_graph
 from graphify_worker import CST_PARSERS, benign_module, confirmed_warnings
 
-RULE = "a2-v2-literal-modules-and-import-evidence"
+RULE = "a2-v3-literal-modules-and-matched-imports"
 HASH_KEYS = ("graph_sha256", "source_tree_sha256", "parser_log_sha256")
 
 
@@ -82,21 +83,58 @@ def literal_module(suffix: str, payload: bytes, root) -> bool:
     return True
 
 
-def _imports(suffix: str, payload: bytes, root):
-    """Return each static import/re-export span and whether it names a relative target."""
+def _known_target(paths: set[str], inventory: set[str]) -> tuple[str, ...]:
+    matches = paths & inventory
+    return tuple(matches) if len(matches) == 1 else ()
+
+
+def _imports(suffix: str, payload: bytes, root, rel: str, inventory: set[str]):
+    """Return each import span and its uniquely identified target, if relative."""
+    parent = PurePosixPath(rel).parent
     if suffix == ".py":
         for node in ast.parse(payload).body:
             if isinstance(node, ast.Import):
-                yield node.lineno, node.end_lineno, False
+                for _ in node.names:
+                    yield node.lineno, node.end_lineno, None
             elif isinstance(node, ast.ImportFrom) and (node.level or node.module != "__future__"):
-                yield node.lineno, node.end_lineno, node.level > 0
+                base = parent
+                for _ in range(node.level - 1):
+                    base = base / ".."
+                if not node.level:
+                    yield node.lineno, node.end_lineno, None
+                else:
+                    names = [node.module] if node.module else [alias.name for alias in node.names]
+                    for name in names:
+                        stem = posixpath.normpath(str(base.joinpath(*name.split("."))))
+                        target = _known_target({stem + ".py", stem + "/__init__.py"}, inventory)
+                        yield node.lineno, node.end_lineno, target
     else:
         for node in root.named_children:
             if node.type not in {"import_statement", "export_statement"}:
                 continue
             source = node.child_by_field_name("source")
-            if source is not None:
-                yield node.start_point.row + 1, node.end_point.row + 1, source.text[1:-1].startswith(b".")
+            if source is None:
+                continue
+            name = source.text[1:-1].decode("utf-8")
+            target = None
+            if name in {".", ".."} or name.startswith(("./", "../")):
+                stem = posixpath.normpath(posixpath.join(str(parent), name))
+                extensions = (".js", ".jsx", ".ts", ".tsx")
+                paths = ({stem} if PurePosixPath(stem).suffix else
+                         {stem, *(stem + ext for ext in extensions), *(stem + "/index" + ext for ext in extensions)})
+                target = _known_target(paths, inventory)
+            yield node.start_point.row + 1, node.end_point.row + 1, target
+
+
+def _imports_retained(declarations, outgoing) -> bool:
+    available = sorted(outgoing)
+    for first, last, target in sorted(declarations, key=lambda record: record[2] is None):
+        match = next((edge for edge in available if first <= edge[0] <= last
+                      and (target is None or edge[1] in target)), None)
+        if match is None:
+            return False
+        available.remove(match)
+    return True
 
 
 def _inventory(source: Path) -> list[Path]:
@@ -120,13 +158,14 @@ def review_object(obj: Path, row: dict, certificate: Path) -> tuple[dict | None,
     inventory = _inventory(source)
     if any(p.suffix.lower() not in CST_PARSERS for p in inventory):
         return None, "missing_independent_language_coverage"
+    inventory_names = {p.relative_to(source).as_posix() for p in inventory}
     syntax_attested = (row.get("cst_checked_files") == len(inventory) and row.get("cst_error_files") == 0)
     nodes, edges = validate_graph(json.loads(graph.read_bytes()))
     symbols = defaultdict(list)
     for node in nodes.values():
         if node.get("_origin") == "ast" and node.get("file_type") == "code":
             symbols[node.get("source_file")].append(node)
-    outgoing = defaultdict(list)
+    outgoing = defaultdict(set)
     for edge in edges:
         if edge.get("_origin") != "ast" or edge["relation"] not in {"imports", "imports_from"}:
             continue
@@ -135,8 +174,9 @@ def review_object(obj: Path, row: dict, certificate: Path) -> tuple[dict | None,
             continue
         location = re.match(r"L([1-9]\d*)", str(edge.get("source_location", "")))
         if location:
-            end = nodes[edge["target"]].get("source_file")
-            outgoing[start].append((int(location[1]), end != start and end in symbols))
+            target = nodes[edge["target"]]
+            local = target.get("source_file") if target.get("_origin") == "ast" and target.get("file_type") == "code" else None
+            outgoing[start].add((int(location[1]), local or "", edge["target"]))
     parsers, categories = {}, {}
     with warnings.catch_warnings():
         warnings.simplefilter("error", SyntaxWarning)
@@ -163,9 +203,7 @@ def review_object(obj: Path, row: dict, certificate: Path) -> tuple[dict | None,
                         return None, "executable_or_unproven_module"
                     # A clean literal module can still carry graph-relevant imports.
                     # Fail closed if their extraction is not evidenced at the declaration.
-                    if any(not any(first <= line <= last and (local_target or not relative)
-                                   for line, local_target in outgoing[rel])
-                           for first, last, relative in _imports(suffix, payload, cst)):
+                    if not _imports_retained(_imports(suffix, payload, cst, rel, inventory_names), outgoing[rel]):
                         return None, "import_not_evidenced"
                     categories[rel] = "previous_trivial" if benign_module(suffix, payload, cst) else "literal_declarations"
             except (SyntaxError, SyntaxWarning, UnicodeError, ValueError):

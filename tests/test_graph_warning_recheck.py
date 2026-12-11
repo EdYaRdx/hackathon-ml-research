@@ -62,6 +62,10 @@ class WarningReviewTests(unittest.TestCase):
         source = "from .main import f\nDATA = [1]\n"
         self.assertEqual(self.review(".py", source), (None, "import_not_evidenced"))
         self.assertEqual(self.review(".py", source, import_line=2), (None, "import_not_evidenced"))
+        self.assertEqual(self.review(".py", source.replace(".main", ".missing"), import_line=1),
+                         (None, "import_not_evidenced"))
+        self.assertEqual(self.review(".py", "from .main import f; from .main import f\nDATA = [1]\n", import_line=1),
+                         (None, "import_not_evidenced"))
         approved, status = self.review(".py", source, import_line=1)
         self.assertEqual(status, "qualified")
         self.assertEqual(approved["imports_per_file"], .5)
