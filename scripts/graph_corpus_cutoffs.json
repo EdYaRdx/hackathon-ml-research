@@ -1,0 +1,36 @@
+{
+  "cal-hacks-12-0": {
+    "cutoff_utc": "2025-10-26T16:30:00Z", "kind": "devpost_submission_close",
+    "local": "October 26 at 9:30am PDT", "source": "https://cal-hacks-12-0.devpost.com/details/dates"
+  },
+  "hackgt-12": {
+    "cutoff_utc": "2025-09-28T11:00:00Z", "kind": "devpost_submission_close",
+    "local": "September 28 at 7:00am EDT", "source": "https://hackgt-12.devpost.com/details/dates"
+  },
+  "madhacks": {
+    "cutoff_utc": "2024-11-10T18:15:00Z", "kind": "devpost_submission_close",
+    "local": "November 10 at 12:15pm CST", "source": "https://madhacks.devpost.com/details/dates"
+  },
+  "madhacks-fall-2025": {
+    "cutoff_utc": "2025-11-23T18:15:00Z", "kind": "devpost_submission_close",
+    "local": "November 23 at 1:15pm EST", "source": "https://madhacks-fall-2025.devpost.com/details/dates"
+  },
+  "pennapps-xxv": {
+    "cutoff_utc": "2024-09-22T13:00:00Z", "kind": "earlier_organizer_submission_close",
+    "local": "September 22 at 9:00am Philadelphia local time (EDT; schedule has no timezone label)",
+    "source": "https://docs.google.com/spreadsheets/d/e/2PACX-1vRc4JSEGqckIxc4OCrNJuXb4IpnmuEOT2VLXDDmy1RVMR5z7vBllCEx9JB-dAy0SRiMALwsqWBDlrqY/pubhtml/sheet?headers=false&gid=474947114",
+    "devpost_submission_close_utc": "2024-09-22T13:15:00Z", "devpost_source": "https://pennapps-xxv.devpost.com/details/dates"
+  },
+  "treehacks-2024": {
+    "cutoff_utc": "2024-02-18T17:00:00Z", "kind": "devpost_submission_close",
+    "local": "February 18 at 9:00am PST", "source": "https://treehacks-2024.devpost.com/details/dates"
+  },
+  "treehacks-2025": {
+    "cutoff_utc": "2025-02-16T19:00:00Z", "kind": "devpost_submission_close",
+    "local": "February 16 at 11:00am PST", "source": "https://treehacks-2025.devpost.com/details/dates"
+  },
+  "treehacks-2026": {
+    "cutoff_utc": "2026-02-15T17:45:00Z", "kind": "devpost_submission_close",
+    "local": "February 15 at 9:45am PST", "source": "https://treehacks-2026.devpost.com/details/dates"
+  }
+}
