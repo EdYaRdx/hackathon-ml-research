@@ -1,0 +1,61 @@
+# Use with --profile hackathon-gnn and --no-extensions --no-skills.
+modelRoleStorage: project
+modelRoles:
+  default: openai-codex/gpt-6.2-sol:high
+  smol: openai-codex/gpt-6-luna:medium
+  slow: openai-codex/gpt-6.1-sol:high
+  specialist: openai-codex/gpt-6.1-sol:high
+enabledModels: [openai-codex/gpt-6.2-sol, openai-codex/gpt-6-luna, openai-codex/gpt-6.1-sol]
+autoResume: false
+startup:
+  checkUpdate: false
+  setupWizard: false
+update:
+  auto: false
+marketplace:
+  autoUpdate: off
+skills:
+  enabled: false
+mcp:
+  enableProjectConfig: false
+  shared: false
+models:
+  offline: true
+  noJudge: true
+  noSpotlight: true
+providers:
+  webKeyless: false
+  fetch: local
+retry:
+  modelFallback: false
+  maxRetries: 0
+  waitForUsageReset: false
+goal:
+  enabled: true
+  continuationModes: [interactive]
+todo:
+  enabled: true
+  backend: native
+compaction:
+  enabled: true
+  midTurnEnabled: true
+  autoContinue: true
+task:
+  maxConcurrency: 2
+  maxRecursionDepth: 1
+  batch: true
+  structured: true
+  speculativeLaunch: false
+  crossInstance: false
+  peerMessaging: false
+  perCallModel: off
+  disabledAgents: [task, sonic, security-reviewer]
+  agentModelOverrides:
+    scout: openai-codex/gpt-6-luna:medium
+    ml-specialist: openai-codex/gpt-6.1-sol:high
+    reviewer: openai-codex/gpt-6.1-sol:high
+tools:
+  approval:
+    task: allow
+  approvalMode: write
+  commands: false
