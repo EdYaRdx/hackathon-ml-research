@@ -50,9 +50,11 @@ class Inputs:
     graphs: dict[str, Data]
     calls: dict[str, torch.Tensor]
     fingerprint: dict
+    file_paths: dict[str, tuple[str, ...]]
 
 
-def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, cache: Path) -> Inputs:
+def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, cache: Path, *,
+                sensitivity_counts: dict[str, tuple[int, int]] | None = None) -> Inputs:
     manifest_path = protocol_path.parent / "manifest.json"
     frozen = read_json(protocol_path)
     manifest = read_json(manifest_path)
@@ -63,12 +65,30 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
             or hashes["source"] != frozen["source_sha256"] or hashes["analytical"] != frozen["analytical_sha256"]
             or frozen["mode"] != "exploratory_proposal_only" or frozen["strict_forecasting"] or frozen["model_fits_run"]):
         raise ValueError("Inputs must match the approved, unfitted A2 exploratory protocol")
+    counts = EXPECTED_COUNTS if sensitivity_counts is None else sensitivity_counts
     folds = frozen["folds"]
+    if sensitivity_counts is not None:
+        eligible = {event: (sum(c.values()), c["winner"]) for event, c in frozen["coverage"].items() if min(c.values()) > 0}
+        if counts != eligible:
+            raise ValueError("Sensitivity events must match A2 events with both classes")
+        by_event = {event: [] for event in counts}
+        for row in manifest["rows"]:
+            if row["retrospective_eligible"] and row["hackathon"] in by_event:
+                by_event[row["hackathon"]].append(row["project_id"])
+        folds = []
+        for event in sorted(by_event):
+            test = sorted(by_event[event])
+            train = sorted(pid for other, ids in by_event.items() if other != event for pid in ids)
+            folds.append({"heldout_event": event, "train_ids": train, "test_ids": test,
+                          "train_sha256": digest_ids(train), "test_sha256": digest_ids(test)})
+        for original in frozen["folds"]:
+            if not any(f["heldout_event"] == original["heldout_event"] and f["test_ids"] == original["test_ids"] for f in folds):
+                raise ValueError("Expanded folds must preserve the original event holdouts")
     test_ids = [pid for f in folds for pid in f["test_ids"]]
     cohort = set(test_ids)
-    if (len(cohort) != 155 or len(test_ids) != len(cohort)
-            or [f["heldout_event"] for f in folds] != sorted(EXPECTED_COUNTS)):
-        raise ValueError("Expected the approved three heldouts and exactly one test assignment per project")
+    if (len(cohort) != sum(n for n, _ in counts.values()) or len(test_ids) != len(cohort)
+            or [f["heldout_event"] for f in folds] != sorted(counts)):
+        raise ValueError("Expected the approved holdouts and exactly one test assignment per project")
     rows = {r["project_id"]: r for r in manifest["rows"] if r["project_id"] in cohort}
     if (len(rows) != len(cohort) or any(r["status"] != "qualified" or not r["retrospective_eligible"]
                                        or r["strict_eligible"] for r in rows.values())):
@@ -87,13 +107,13 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
         expected = sorted(frame.index[frame.hackathon == event])
         train = sorted(cohort - set(expected))
         if (f["test_ids"] != expected or f["train_ids"] != train or digest_ids(expected) != f["test_sha256"]
-                or digest_ids(train) != f["train_sha256"] or (len(expected), int(frame.loc[expected, "is_winner"].sum())) != EXPECTED_COUNTS[event]):
+                or digest_ids(train) != f["train_sha256"] or (len(expected), int(frame.loc[expected, "is_winner"].sum())) != counts[event]):
             raise ValueError(f"Frozen test event or train complement differs: {event}")
     aggregates = np.array([[rows[pid][key] for key in FEATURES] for pid in ids], dtype=np.float64)
     if not np.isfinite(aggregates).all() or (aggregates < 0).any():
         raise ValueError("Graph aggregates are missing or invalid")
     frame.loc[:, list(FEATURES)] = aggregates
-    graphs, calls, projections = {}, {}, {}
+    graphs, calls, projections, file_paths = {}, {}, {}, {}
     for pid in ids:
         row = rows[pid]
         object_dir = cache / "objects" / row["recipe"] / row["object"]
@@ -106,13 +126,13 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
         extra, extra_paths = build_file_graph(json.loads(raw), paths, include_calls=True)
         if paths != extra_paths or basic.num_nodes != extra.num_nodes:
             raise ValueError("Projection changed the node inventory")
-        graphs[pid], calls[pid] = basic, extra.edge_index
+        graphs[pid], calls[pid], file_paths[pid] = basic, extra.edge_index, paths
         projections[pid] = {"node_features": tensor_digest(basic.x), "imports": tensor_digest(basic.edge_index),
                             "imports_calls": tensor_digest(extra.edge_index)}
     fingerprint = {"input_sha256": hashes, "cohort_sha256": digest_ids(ids),
                    "folds": [{k: f[k] for k in ("heldout_event", "train_sha256", "test_sha256")} for f in folds],
                    "projection_sha256": projections}
-    return Inputs(folds, frame, graphs, calls, fingerprint)
+    return Inputs(folds, frame, graphs, calls, fingerprint, file_paths)
 
 
 def code_profile(graph: Data) -> np.ndarray:
