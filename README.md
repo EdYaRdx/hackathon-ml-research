@@ -13,7 +13,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt -r requ
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Повтор обучения на реальных проектах требует локального кэша A1/A2. Команды: [Exploratory D](reports/graph_exploratory.md#воспроизведение) и [D2](reports/graph_d2.md#воспроизведение). Опубликованы [агрегаты D](results/graph_exploratory/) и [D2](results/graph_d2/); проектные оценки и исходники остаются локальными.
+Повтор обучения на реальных проектах требует локального кэша A1/A2. Команды: [Exploratory D](reports/graph_exploratory.md#воспроизведение) и [D2](reports/graph_d2.md#проверки-и-воспроизведение). Опубликованы [агрегаты D](results/graph_exploratory/) и [D2](results/graph_d2/); проектные оценки и исходники остаются локальными.
 
 ## Задача и критерий успеха
 
