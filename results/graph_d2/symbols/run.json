@@ -1,0 +1,93 @@
+{
+  "cohort_sha256": "4732293e1c6c59aafcec6e39000259b1294de62da339a5243456ed3da7eeb5b4",
+  "device": "cpu",
+  "diagnostics": [],
+  "folds": [
+    {
+      "heldout_event": "cal-hacks-12-0",
+      "test_sha256": "2352cf266745c7465bf05e9f9b14222472902d64cf748f754cbfa0382278d3a4",
+      "train_sha256": "4a5e2a943b0faa23dc17399b0f5f97aaf68a0ec22c44f65d5de57ac43b4a6eea"
+    },
+    {
+      "heldout_event": "treehacks-2025",
+      "test_sha256": "6f56c536d5486447c8337ac5137d8ff894f13b47318f7f5e043a4318fad15613",
+      "train_sha256": "899dde5eeb6382d66514543d8ecf5fef71c071022ba7bfba0db825362b0a628d"
+    },
+    {
+      "heldout_event": "treehacks-2026",
+      "test_sha256": "872470e8d356b63631322677b36eb873ade68a57315696a9c154763640f95450",
+      "train_sha256": "15f5861846a14bf4f5bd51b0f6035cc5bbd38ce745f45b4a6f5bdb6c36d05f89"
+    }
+  ],
+  "input_sha256": {
+    "a1": "ef07d3e9a31ae5b5025b81b14dce94b659afe05e12070678bc8209017439736d",
+    "analytical": "cc66730a19916d42db4e8e547e22e9d4e82a3308832bd9c2d386af03807acdce",
+    "manifest": "0f6f3c600924b4dd98e5a342b3b74ba5c33184cf98e3a3e97826693a52aff8d2",
+    "protocol": "ce209bd06b2172aaa9f3e11052359665b13a4670a1d83d05dbe5961c5a537067",
+    "source": "20188547d7f35abc7b72341d09a3ffc0219e840f225c32b5e581491f5ff0a4a1"
+  },
+  "lr": {
+    "C": 1.0,
+    "max_iter": 1000,
+    "solver": "lbfgs",
+    "tol": 1e-08
+  },
+  "models": [
+    "dummy",
+    "pooling",
+    "gin"
+  ],
+  "nn_score": "mean_of_three_probabilities_before_ap",
+  "plan_sha256": "6a5179f4477dd06ae267937c2d6805265dc036a4dc1775eabfdf4753de7a51c4",
+  "primary_gate": "FAIL",
+  "projection": "local-ast-symbols-v1:type+language; reciprocal ownership; directed extracted imports/calls",
+  "projection_audit": {
+    "between_file_calls": 4042,
+    "calls": 12331,
+    "class_ownership": 5585,
+    "classes": 2908,
+    "file_import_calls_edges": 3865,
+    "file_import_edges": 3830,
+    "file_ownership": 17172,
+    "files": 3120,
+    "functions": 14264,
+    "imports": 3830,
+    "max_edges": 5483,
+    "max_nodes": 1263,
+    "projects": 155,
+    "projects_with_cross_file_symbol_calls": 103,
+    "projects_with_internal_file_calls": 147,
+    "projects_with_symbol_calls": 148,
+    "symbol_edges": 61633,
+    "within_file_calls": 8289
+  },
+  "python": "3.12.14",
+  "schema": 1,
+  "series": "symbols",
+  "threads": 1,
+  "threshold": 0.5,
+  "training": {
+    "batch_size": 16,
+    "epochs": 30,
+    "hidden": 32,
+    "layers": 2,
+    "loss": "BCEWithLogitsLoss",
+    "lr": 0.001,
+    "optimizer": "Adam",
+    "pool": "mean",
+    "seeds": [
+      7,
+      17,
+      29
+    ]
+  },
+  "versions": {
+    "matplotlib": "3.11.2",
+    "numpy": "2.5.4",
+    "pandas": "3.1.1",
+    "scikit-learn": "1.9.1",
+    "threadpoolctl": "3.8.0",
+    "torch": "2.9.1+cu126",
+    "torch-geometric": "2.8.1"
+  }
+}
