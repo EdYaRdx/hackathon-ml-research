@@ -1,0 +1,14 @@
+{
+  "chunks": 20596,
+  "encode_seconds": 397.06275269963953,
+  "files": 7148,
+  "loho_success": 6099,
+  "max_norm_error": 5.960464477539063e-08,
+  "pilot_max_abs": 0.0011065304279327393,
+  "pilot_min_cosine": 0.9999957084655762,
+  "projects": 343,
+  "projects_without_embeddings": 0,
+  "success": 6942,
+  "tokens": 8885123,
+  "unique": 5967
+}

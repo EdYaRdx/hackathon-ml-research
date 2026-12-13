@@ -1,0 +1,9 @@
+{
+  "device": "cpu",
+  "fits": 360,
+  "plan_sha256": "9e47605beee7444ccb75144d25218989d649a923a7d5ae963c02056569094981",
+  "threads_per_fit": 1,
+  "torch": "2.9.1+cu128",
+  "wall_seconds": 100.9402659000043,
+  "workers": 4
+}

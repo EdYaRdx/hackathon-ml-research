@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
@@ -18,14 +20,13 @@ from torch_geometric.loader import DataLoader
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from graph_a4_embeddings import CONFIG, LOCAL, PUBLIC, read_json, sha, write_json
-from graph_a3_study import (BATCH, EPOCHS, LR, SEEDS, STEP, fit_frame, graph_inputs,
+from graph_a4_embeddings import CONFIG, LOCAL, PUBLIC, atomic_write_json, read_json, sha, write_json
+from graph_a3_study import (BATCH, EPOCHS, LR, SEEDS, STEP, fit_frame, graph_inputs, prepare,
                             prediction_frame, subset_expanded)
 from graph_exploratory import predict
 from graph_exploratory_inputs import digest, graph_sets
 from graph_exploratory_results import fold_metrics
 from graph_loho_protocol import digest_ids
-from hackathon_ml.data.baseline import load_data
 from hackathon_ml.features.metadata import encode_metadata_fold
 from hackathon_ml.features.technology import encode_technology_fold
 from hackathon_ml.gnn import GraphClassifier, fit_graph_model
@@ -47,6 +48,7 @@ PAIRS = (("gin", "pooling"), ("gin_quality", "pooling_quality"),
          ("gin_semantic_tabular", "lr_original"))
 
 
+@lru_cache(maxsize=1)
 def load_inputs():
     plan_path = ROOT / "data/graph_a3/plan-v1.json"
     plan = read_json(plan_path)
@@ -55,6 +57,11 @@ def load_inputs():
     inv = read_json(LOCAL / "inventory.json")
     if inv["a3_plan_sha256"] != digest(plan_path) or inv["config"] != CONFIG:
         raise ValueError("Файлы и конфигурация не соответствуют аудиту A4")
+    extraction = read_json(PUBLIC / "extraction.json")
+    if (extraction["inventory_sha256"] != digest(LOCAL / "inventory.json")
+            or extraction["files"] != len(inv["files"])
+            or extraction["success"] != sum(r["status"] == "ready" for r in inv["files"])):
+        raise ValueError("Извлечение не соответствует инвентарю")
     manifest_path = ROOT / "data/graph_a3/engineering-v1/manifest.json"
     if digest(manifest_path) != plan["inputs_sha256"]["manifest"]:
         raise ValueError("Манифест A3 изменён")
@@ -63,9 +70,14 @@ def load_inputs():
              "analytical": ROOT / "data/processed/analytical_projects.csv"}
     if any(digest(p) != plan["inputs_sha256"][name] for name, p in paths.items()):
         raise ValueError("Исходные аналитические данные не соответствуют A3")
-    frame, _ = load_data(paths["source"], paths["analytical"])
+    frame, _, rebuilt = prepare(argparse.Namespace(
+        manifest=manifest_path, previous=ROOT / "data/graph_corpus/a2-v4/loho-protocol.json", **paths))
+    if rebuilt != {k: v for k, v in plan.items() if k != "implementation_sha256"}:
+        raise ValueError("Разбиения или параметры A3 не воспроизведены")
+    if digest(ROOT / "experiments/graph_a3_study.py") != plan["implementation_sha256"]:
+        print("SHA реализации A3 отличается от исторического. Входы и весь план A3 воспроизведены.", flush=True)
     ids = sorted(pid for f in plan["folds"]["a3_loho"] for pid in f["test_ids"])
-    frame = frame.set_index("project_id").loc[ids]
+    frame = frame.loc[ids]
     graphs = graph_inputs(frame, manifest)
     semantics, quality, project_q = {}, {}, {}
     for pid in ids:
@@ -184,6 +196,11 @@ def assess(raw, specs, *, classical_only=False):
         expected_models |= {arm_name(kind, r) for r in REPRESENTATIONS for kind in ("gin", "pooling")}
     if set(raw.model) != expected_models:
         raise ValueError("Получены не все модели")
+    expected_rows = sum(len(f["train_ids"]) + len(f["test_ids"]) for f in specs) * (
+        len(CLASSICAL) + (len(expected_models) - len(CLASSICAL)) * len(SEEDS))
+    if (len(raw) != expected_rows or not raw.score.between(0, 1).all()
+            or raw.groupby("project_id").label.nunique().max() != 1):
+        raise ValueError("Лишние прогнозы, неверные вероятности или расхождение меток")
     for model in expected_models:
         seeds = ("fixed",) if model in CLASSICAL else tuple(map(str, SEEDS))
         for spec in specs:
@@ -265,8 +282,29 @@ def describe():
     print("Числа параметров рассчитаны без обучения", flush=True)
 
 
+def neural_fold(job):
+    """Один независимый LOHO-фолд на процесс. Повторный запуск читает только свой план."""
+    series, index, plan_hash = job
+    path = LOCAL / "folds" / plan_hash / f"{series}-{index}.json"
+    if path.exists():
+        saved = read_json(path)
+        if sha(json.dumps(saved["data"]).encode()) != saved["sha256"]:
+            raise ValueError(f"Повреждён фолд {series}-{index}")
+        return saved["data"]
+    torch.set_num_threads(1)
+    torch.use_deterministic_algorithms(True)
+    plan, inputs, _, semantics, quality, project_q, means = load_inputs()
+    raw, fits = [], []
+    with threadpool_limits(limits=1):
+        run_fold(inputs, plan["folds"][series][index], semantics, quality, project_q, means, raw, fits, stage="neural")
+    data = [raw, fits]
+    atomic_write_json(path, {"data": data, "sha256": sha(json.dumps(data).encode())})
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workers", type=int, default=1, help="Число независимых фолдов CPU одновременно")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--freeze", action="store_true")
     mode.add_argument("--run", action="store_true")
@@ -277,6 +315,8 @@ def main():
         return
     plan, inputs, manifest, semantics, quality, project_q, means = load_inputs()
     locked = {"a3_plan_sha256": digest(ROOT / "data/graph_a3/plan-v1.json"),
+              "a3_implementation_expected": plan["implementation_sha256"],
+              "a3_implementation_actual": digest(ROOT / "experiments/graph_a3_study.py"),
               "inventory_sha256": digest(LOCAL / "inventory.json"),
               "extraction_sha256": digest(PUBLIC / "extraction.json"),
               "embeddings_implementation_sha256": digest(ROOT / "scripts/graph_a4_embeddings.py"),
@@ -315,16 +355,20 @@ def main():
             summary.to_csv(PUBLIC / f"classical_summary-{series}.csv", index=False)
             scored.to_csv(LOCAL / f"classical-predictions-{series}.csv", index=False)
         print("Все классические сравнения проверены; начало GNN", flush=True)
+        jobs = [(series, i, digest(path)) for series in raws for i in range(len(plan["folds"][series]))]
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            for (series, _, _), (predictions, fits) in zip(jobs, pool.map(neural_fold, jobs), strict=True):
+                raws[series].extend(predictions)
+                all_fits[series].extend(fits)
         for series in ("a3_loho", "fixed_d_reference"):
-            for spec in plan["folds"][series]:
-                run_fold(inputs, spec, semantics, quality, project_q, means, raws[series], all_fits[series], stage="neural")
             raws[series], all_fits[series] = prediction_frame(raws[series]), fit_frame(all_fits[series])
             export(raws[series], plan["folds"][series], series, all_fits[series], manifest)
     raws["fixed_d_expanded"] = subset_expanded(raws["a3_loho"], plan["folds"]["fixed_d_expanded"])
     expanded_fits = all_fits["a3_loho"][all_fits["a3_loho"].event.isin([f["event"] for f in plan["folds"]["fixed_d_expanded"]])]
     export(raws["fixed_d_expanded"], plan["folds"]["fixed_d_expanded"], "fixed_d_expanded", expanded_fits, manifest)
     write_json(PUBLIC / "run.json", {"wall_seconds": perf_counter() - begin, "plan_sha256": digest(path),
-                                    "device": "cpu", "fits": sum(len(v) for v in all_fits.values()),
+                                    "device": "cpu", "workers": args.workers, "threads_per_fit": 1,
+                                    "fits": sum(len(v) for v in all_fits.values()),
                                     "torch": torch.__version__})
 
 

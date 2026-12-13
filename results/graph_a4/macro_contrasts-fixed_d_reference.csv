@@ -1,0 +1,17 @@
+model,control,macro_delta_ap,positive_events,series
+gin,pooling,-0.011863872358258634,2,fixed_d_reference
+gin_quality,gin,-0.00914453919085459,0,fixed_d_reference
+gin_quality,pooling_quality,-0.013105503046419387,2,fixed_d_reference
+gin_quality_tabular,pooling_quality_tabular,-0.015470856661608079,2,fixed_d_reference
+gin_semantic,gin_quality,0.06164017920978771,3,fixed_d_reference
+gin_semantic,pooling_semantic,-0.004625222785797893,1,fixed_d_reference
+gin_semantic_tabular,gin_quality_tabular,0.032271871417410496,2,fixed_d_reference
+gin_semantic_tabular,lr_original,0.0008338707767336639,2,fixed_d_reference
+gin_semantic_tabular,pooling_semantic_tabular,-0.014813328343176474,2,fixed_d_reference
+lr_original_quality,lr_original,0.004303139741046032,2,fixed_d_reference
+lr_original_semantic,lr_original,0.007917495477385064,2,fixed_d_reference
+lr_original_semantic,lr_original_quality,0.003614355736339031,3,fixed_d_reference
+lr_semantic,lr_quality,0.019448624506073264,3,fixed_d_reference
+pooling_quality,pooling,-0.007902908502693836,1,fixed_d_reference
+pooling_semantic,pooling_quality,0.05315989894916622,3,fixed_d_reference
+pooling_semantic_tabular,pooling_quality_tabular,0.03161434309897889,3,fixed_d_reference

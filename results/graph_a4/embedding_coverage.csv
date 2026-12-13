@@ -1,0 +1,5 @@
+loho,status,files,tokens,chunks,removed_lines
+False,empty_after_filter,21,0,0,0
+False,success,843,764848,1971,0
+True,empty_after_filter,185,0,0,0
+True,success,6099,9580584,22030,125

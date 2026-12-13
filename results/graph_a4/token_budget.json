@@ -1,10 +1,10 @@
 {
   "chunks": 20596,
-  "estimated_gpu_seconds_full_batches": 10147.66258738514,
-  "existing_cached_vectors": 8,
+  "estimated_gpu_seconds_full_batches": 500.79611665759876,
+  "existing_cached_vectors": 0,
   "maximum_file_tokens": 595007,
   "projection_files": 7148,
-  "tokenization_seconds": 59.93469609998283,
+  "tokenization_seconds": 18.304669999997714,
   "tokens": 8885123,
   "unique_files": 5967
 }

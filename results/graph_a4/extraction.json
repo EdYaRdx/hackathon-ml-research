@@ -1,0 +1,19 @@
+{
+  "active_vector_file_bytes": 6688344,
+  "batch_size": 8,
+  "config_sha256": "832e650f06bd12c92359b22ee42efc7b163fedc18ea4266fe7b7642258bb9b51",
+  "cuda": "12.8",
+  "files": 7148,
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "inventory_sha256": "13960eb6044f883c213d8deedf5e47519b1a3907e083720e425f10d508f3938e",
+  "model_revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+  "peak_allocated_bytes": 1755051008,
+  "peak_reserved_bytes": 9445572608,
+  "project_cache_bytes": 3420398,
+  "projects": 343,
+  "run_script_sha256": "ca305ce607b9a51e2305353e2a70e77bbb33db3403e8217abd2901d348852968",
+  "success": 6942,
+  "torch": "2.9.1+cu128",
+  "unique_cached_vectors": 5967,
+  "wall_seconds": 709.872036700006
+}

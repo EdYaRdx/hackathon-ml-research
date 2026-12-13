@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 from time import perf_counter
+from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
@@ -20,7 +21,7 @@ PUBLIC = ROOT / "results/graph_a4"
 CONFIG = {
     "model": "Qwen/Qwen3-Embedding-0.6B",
     "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
-    "dimension": 128, "chunk_tokens": 512, "batch_size": 32,
+    "dimension": 128, "chunk_tokens": 512, "batch_size": 8,
     "pooling": "last_nonpadding_token", "reduction": "first_128_then_l2",
     "aggregation": "token_weighted_chunk_mean_then_l2",
     "dtype": "float16", "attention": "sdpa", "padding_side": "left",
@@ -45,6 +46,39 @@ def sha(payload: bytes) -> str:
 def write_json(path: Path, value) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def atomic_write_json(path: Path, value) -> None:
+    """Publish a JSON sidecar atomically so an interrupted write is never reusable."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def atomic_save_npy(path: Path, value: np.ndarray) -> None:
+    """Write in the destination directory and atomically replace the final file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with temp.open("wb") as stream:
+            np.save(stream, value, allow_pickle=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def config_digest() -> str:
+    return sha(json.dumps(CONFIG, sort_keys=True).encode())
+
+
+def vector_digest(value: np.ndarray) -> str:
+    return sha(np.ascontiguousarray(value, dtype=np.float32).tobytes())
 
 
 def read_json(path: Path):
@@ -122,7 +156,7 @@ class Encoder:
         return normalize(np.average(embeddings, axis=0, weights=list(map(len, chunks))))
 
 
-def audit(cache: Path):
+def audit(cache: Path, *, transfer=False):
     """Сверяет A3, локальные снимки и порядок файлов, не исполняя сторонний код."""
     # Повторно используется проверка инвентаря A3, без повторного запуска парсера.
     from graph_a3 import read_inventory, source_digest
@@ -134,8 +168,13 @@ def audit(cache: Path):
         raise ValueError("Локальные разбиения не соответствуют выполненному A3")
     if sha(a3_path.read_bytes()) != plan["inputs_sha256"]["manifest"]:
         raise ValueError("Манифест A3 изменился")
-    if sha((ROOT / "experiments/graph_a3_study.py").read_bytes()) != plan["implementation_sha256"]:
-        raise ValueError("Вычислительная реализация A3 изменена")
+    implementation = (ROOT / "experiments/graph_a3_study.py").read_bytes()
+    if sha(implementation) != plan["implementation_sha256"]:
+        # Только для проверенного переноса с 68c9978. Обычный аудит остаётся строгим.
+        if (not transfer or plan["implementation_sha256"] != "a0b08ae92c293d2d06d2ee2aedd90285733fb1802c6653bfee89713c4cafbfc0"
+                or sha(implementation.replace(b"\r\n", b"\n")) != "267ba7e495440d188ab36501467fe94478d04bb5560a035086827e9581eff2d9"):
+            raise ValueError("Вычислительная реализация A3 изменена")
+        print("Перенос: SHA кода A3 отличается от плана, проверена версия 68c9978", flush=True)
     a2_path = cache / "a2-v4/manifest.json"
     if sha(a2_path.read_bytes()) != read_json(a3_path)["a2_sha256"]:
         raise ValueError("Манифест кэша не соответствует A3")
@@ -175,6 +214,17 @@ def audit(cache: Path):
                          "files": len(paths), "source_sha256": old["source_tree_sha256"]})
     if {r["project_id"] for r in rows if r["loho"]} != loho:
         raise ValueError("Состав A3 LOHO не восстановлен")
+    if transfer:
+        original = LOCAL / "inventory.json"
+        if sha(original.read_bytes()) != "ae12e9a6f1cd62ea6fbb411755c0a737d9e548a8e84789268cc1b626723f10d7":
+            raise ValueError("Для переноса нужен исходный инвентарь проверенного архива")
+        old = read_json(original)
+        if (old["projects"] != projects or old["config"] != {**CONFIG, "batch_size": 32}
+                or old["a3_plan_sha256"] != sha(plan_path.read_bytes())):
+            raise ValueError("Изменились состав или параметры пилота")
+        for before, after in zip(old["files"], rows, strict=True):
+            if {**before, "path": after["path"], "key": after["key"]} != after:
+                raise ValueError("Изменилось содержание инвентаря")
     LOCAL.mkdir(parents=True, exist_ok=True)
     write_json(LOCAL / "inventory.json", {"files": rows, "projects": projects,
                                          "a3_plan_sha256": sha(plan_path.read_bytes()), "config": CONFIG})
@@ -203,19 +253,35 @@ def audit(cache: Path):
 def cached(encoder: Encoder, row: dict, *, refresh=False):
     directory = LOCAL / "vectors"
     directory.mkdir(exist_ok=True)
+    if not {"key", "content_sha256", "path"}.issubset(row):
+        raise ValueError("В инвентаре отсутствует ключ содержимого или путь файла")
+    expected_key = sha((row["content_sha256"] + json.dumps(CONFIG, sort_keys=True)).encode())
+    if row["key"] != expected_key:
+        raise ValueError("Ключ файла не соответствует хешу содержимого и конфигурации")
+    payload = Path(row["path"]).read_bytes()
+    if sha(payload) != row["content_sha256"]:
+        raise ValueError("Файл изменился после аудита")
     path = directory / (row["key"] + ".npy")
     meta = path.with_suffix(".json")
     if path.exists() and meta.exists() and not refresh:
         value, info = np.load(path, allow_pickle=False), read_json(meta)
-        if value.shape != (CONFIG["dimension"],) or not np.isclose(np.linalg.norm(value), 1, atol=1e-5):
+        if (value.shape != (CONFIG["dimension"],) or value.dtype != np.float32
+                or not np.isfinite(value).all() or not np.isclose(np.linalg.norm(value), 1, atol=1e-5)):
             raise ValueError("Повреждён кэш эмбеддингов")
+        if not isinstance(info, dict):
+            raise ValueError("Повреждены метаданные кэша эмбеддингов")
+        value_hash = vector_digest(value)
         if (info.get("content_sha256") != row["content_sha256"] or info.get("status") != "success"
-                or info.get("config_sha256") != sha(json.dumps(CONFIG, sort_keys=True).encode())):
+                or info.get("config_sha256") != config_digest()
+                or info.get("vector_sha256") not in (None, value_hash)):
             raise ValueError("Метаданные кэша не соответствуют содержимому и конфигурации")
+        # Older pilot sidecars predate vector checksums. The transfer ZIP CRC,
+        # source hash, config hash, shape, finiteness, and norm were checked before
+        # migration; subsequent reads also verify this stored vector checksum.
+        if info.get("vector_sha256") is None:
+            info["vector_sha256"] = value_hash
+            atomic_write_json(meta, info)
         return value, {**info, "cache_hit": True}
-    payload = Path(row["path"]).read_bytes()
-    if sha(payload) != row["content_sha256"]:
-        raise ValueError("Файл изменился после аудита")
     text, state = clean_text(payload)
     if state["status"] != "ready":
         return None, {**state, "chunks": 0, "tokens": 0, "processed_fraction": 0.0, "cache_hit": False}
@@ -224,11 +290,63 @@ def cached(encoder: Encoder, row: dict, *, refresh=False):
     value = encoder.encode(chunks)
     info = {**state, "status": "success", "chunks": len(chunks), "tokens": sum(map(len, chunks)),
             "processed_fraction": 1.0, "encode_seconds": perf_counter() - begin,
-            "content_sha256": row["content_sha256"], "config_sha256": sha(json.dumps(CONFIG, sort_keys=True).encode()),
+            "content_sha256": row["content_sha256"], "config_sha256": config_digest(),
             "cache_hit": False}
-    np.save(path, value, allow_pickle=False)
-    write_json(meta, info)
+    info["vector_sha256"] = vector_digest(value)
+    atomic_save_npy(path, value)
+    atomic_write_json(meta, info)
     return value, info
+
+
+def chunk_cache_path(key: str, index: int) -> Path:
+    return LOCAL / "chunks" / key / f"{index:06d}.npz"
+
+
+def chunk_fingerprint(tokens: list[int]) -> str:
+    return sha(np.asarray(tokens, dtype=np.int64).tobytes())
+
+
+def load_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int):
+    """Return a validated chunk vector, or discard an incomplete/corrupt checkpoint."""
+    path = chunk_cache_path(row["key"], index)
+    if not path.exists():
+        return None
+    try:
+        with np.load(path, allow_pickle=False) as record:
+            value = record["vector"]
+            info = json.loads(str(record["metadata"].item()))
+        if (not isinstance(info, dict) or value.shape != (CONFIG["dimension"],) or value.dtype != np.float32
+                or not np.isfinite(value).all() or not np.isclose(np.linalg.norm(value), 1, atol=1e-5)
+                or info.get("status") != "success"
+                or info.get("content_sha256") != row["content_sha256"]
+                or info.get("config_sha256") != config_digest()
+                or info.get("chunk_index") != index or info.get("chunk_count") != chunk_count
+                or info.get("chunk_sha256") != chunk_fingerprint(tokens)
+                or info.get("vector_sha256") != vector_digest(value)):
+            raise ValueError("Invalid chunk checkpoint")
+        return value
+    except (FileNotFoundError, EOFError, ValueError, KeyError, BadZipFile, TypeError):
+        # A partial/corrupt record is never trusted; the chunk will be recomputed.
+        path.unlink(missing_ok=True)
+        return None
+
+
+def save_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int, value: np.ndarray) -> None:
+    path = chunk_cache_path(row["key"], index)
+    info = {"status": "success", "content_sha256": row["content_sha256"],
+            "config_sha256": config_digest(), "chunk_index": index, "chunk_count": chunk_count,
+            "chunk_sha256": chunk_fingerprint(tokens), "vector_sha256": vector_digest(value)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with temp.open("wb") as stream:
+            np.savez_compressed(stream, vector=np.asarray(value, dtype=np.float32),
+                                metadata=json.dumps(info, sort_keys=True))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def pilot(encoder: Encoder):
@@ -308,8 +426,17 @@ def budget():
         lengths.append(len(tokens))
         chunks += len(chunk_ids(tokens))
         cached_count += (LOCAL / "vectors" / (row["key"] + ".npy")).exists()
-    measurement = read_json(PUBLIC / "pilot.json")
-    cost = chunks * CONFIG["chunk_tokens"] * measurement["full_batch_seconds"] / measurement["full_batch_tokens"]
+    benchmark_path = PUBLIC / "gpu_benchmark.json"
+    if benchmark_path.exists():
+        benchmark = read_json(benchmark_path)
+        measurement = next(row for row in benchmark["results"]
+                           if row["batch_size"] == benchmark["selected_batch_size"])
+        batch_seconds = measurement["full_512_batch_median_seconds"]
+        batch_tokens = measurement["batch_size"] * CONFIG["chunk_tokens"]
+    else:
+        pilot_metrics = read_json(PUBLIC / "pilot.json")
+        batch_seconds, batch_tokens = pilot_metrics["full_batch_seconds"], pilot_metrics["full_batch_tokens"]
+    cost = chunks * CONFIG["chunk_tokens"] * batch_seconds / batch_tokens
     info = {"unique_files": len(unique), "tokens": sum(lengths), "chunks": chunks,
             "maximum_file_tokens": max(lengths), "tokenization_seconds": perf_counter() - begin,
             "estimated_gpu_seconds_full_batches": cost, "existing_cached_vectors": cached_count,
@@ -322,44 +449,82 @@ def extract(encoder: Encoder):
     inventory = read_json(LOCAL / "inventory.json")
     if inventory["config"] != CONFIG:
         raise ValueError("Сначала повторите аудит для актуальной конфигурации")
+    PUBLIC.mkdir(parents=True, exist_ok=True)
     # Общий порядок не зависит от исходов. Пакеты объединяют фрагменты разных
     # файлов; сортировка по длине уменьшает расход на паддинг.
     begin = perf_counter()
     unique = {r["key"]: r for r in inventory["files"] if r["status"] == "ready"}
-    pending, chunks, sums, totals, timings = {}, [], {}, {}, {}
+    pending, chunks = {}, []
     directory = LOCAL / "vectors"
     directory.mkdir(exist_ok=True)
     for key, row in sorted(unique.items()):
-        path = directory / (key + ".npy")
-        if path.exists() and path.with_suffix(".json").exists():
-            continue
+        if sha((row["content_sha256"] + json.dumps(CONFIG, sort_keys=True)).encode()) != key:
+            raise ValueError("Неверный ключ инвентаря")
         payload = Path(row["path"]).read_bytes()
         if sha(payload) != row["content_sha256"]:
             raise ValueError("Исходник изменился после аудита")
+        path = directory / (key + ".npy")
+        meta = path.with_suffix(".json")
+        if path.exists() and meta.exists():
+            try:
+                _, info = cached(None, row)
+                if info["cache_hit"]:
+                    for checkpoint in (LOCAL / "chunks" / key).glob("*.npz"):
+                        checkpoint.unlink(missing_ok=True)
+                    continue
+            except (EOFError, ValueError, KeyError, BadZipFile):
+                # Never consume a bad final entry; recover from validated chunk checkpoints.
+                path.unlink(missing_ok=True)
+                meta.unlink(missing_ok=True)
+        elif path.exists() or meta.exists():
+            # A crash between the two final-file renames leaves an uncommitted pair.
+            path.unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
         text, state = clean_text(payload)
         tokens = encoder.tokenize(text)
-        total = sum(map(len, tokens))
-        pending[key] = {**state, "status": "success", "chunks": len(tokens), "tokens": total,
-                        "processed_fraction": 1.0, "content_sha256": row["content_sha256"],
-                        "config_sha256": sha(json.dumps(CONFIG, sort_keys=True).encode()), "cache_hit": False}
-        sums[key], totals[key], timings[key] = np.zeros(128, dtype=np.float64), total, 0.0
-        chunks.extend((len(part), key, i, part) for i, part in enumerate(tokens))
+        if state["status"] != "ready":
+            continue
+        pending[key] = {"row": row, "tokens": tokens, "state": state, "chunk_seconds": 0.0}
+        for i, part in enumerate(tokens):
+            if load_chunk_cache(row, i, part, len(tokens)) is None:
+                chunks.append((len(part), key, i, part))
     chunks.sort(key=lambda item: item[:3])
-    print(f"Новых уникальных файлов: {len(pending)}, фрагментов: {len(chunks)}, токенов: {sum(totals.values())}", flush=True)
+    print(f"Новых уникальных файлов: {len(pending)}, недостающих фрагментов: {len(chunks)}, "
+          f"токенов: {sum(item[0] for item in chunks)}", flush=True)
     for start in range(0, len(chunks), CONFIG["batch_size"]):
         batch = chunks[start:start + CONFIG["batch_size"]]
         tick = perf_counter()
         values = encoder.encode_chunks([item[3] for item in batch])
         elapsed = perf_counter() - tick
-        for (length, key, _, _), value in zip(batch, values, strict=True):
-            sums[key] += value * length
-            timings[key] += elapsed / len(batch)
-        if start % (32 * 25) == 0:
-            print(f"Фрагменты {min(start + 32, len(chunks))}/{len(chunks)}, {perf_counter() - begin:.1f} с", flush=True)
-    for key, info in pending.items():
-        value = normalize(sums[key] / totals[key])
-        np.save(directory / (key + ".npy"), value, allow_pickle=False)
-        write_json(directory / (key + ".json"), {**info, "encode_seconds": timings[key]})
+        # Keep each completed chunk durable immediately, including when a later
+        # batch or process is interrupted.
+        for (length, key, index, part), value in zip(batch, values, strict=True):
+            save_chunk_cache(pending[key]["row"], index, part, len(pending[key]["tokens"]), value)
+            pending[key]["chunk_seconds"] += elapsed / len(batch)
+        if start % (CONFIG["batch_size"] * 25) == 0:
+            print(f"Фрагменты {start + len(batch)}/{len(chunks)}, {perf_counter() - begin:.1f} с", flush=True)
+    for key, item in pending.items():
+        row, tokens = item["row"], item["tokens"]
+        total = sum(map(len, tokens))
+        weighted = np.zeros(CONFIG["dimension"], dtype=np.float64)
+        # Match the original length-then-content-key-then-chunk-index reduction order.
+        for index, part in sorted(enumerate(tokens), key=lambda entry: (len(entry[1]), entry[0])):
+            vector = load_chunk_cache(row, index, part, len(tokens))
+            if vector is None:
+                raise RuntimeError(f"Отсутствует контрольная точка фрагмента {key}:{index}")
+            weighted += vector * len(part)
+        value = normalize(weighted / total)
+        path = directory / (key + ".npy")
+        info = {**item["state"], "status": "success", "chunks": len(tokens), "tokens": total,
+                "processed_fraction": 1.0, "encode_seconds": item["chunk_seconds"],
+                "content_sha256": row["content_sha256"], "config_sha256": config_digest(),
+                "cache_hit": False, "vector_sha256": vector_digest(value)}
+        atomic_save_npy(path, value)
+        atomic_write_json(path.with_suffix(".json"), info)
+        # The complete file vector is durable; chunk checkpoints can be reclaimed.
+        for index in range(len(tokens)):
+            chunk_path = chunk_cache_path(key, index)
+            chunk_path.unlink(missing_ok=True)
     groups = {}
     for row in inventory["files"]:
         groups.setdefault(row["project_id"], []).append(row)
@@ -372,8 +537,16 @@ def extract(encoder: Encoder):
             vectors.append(np.zeros(128, dtype=np.float32) if vector is None else vector)
             available.append(vector is not None)
             records.append({"project_id": pid, "position": row["position"], "loho": row["loho"], **info})
-        np.savez_compressed(LOCAL / "projects" / (sha(pid.encode()) + ".npz"),
-                            embeddings=np.stack(vectors), available=np.array(available, dtype=bool))
+        project_path = LOCAL / "projects" / (sha(pid.encode()) + ".npz")
+        temp = project_path.with_name(f".{project_path.name}.{os.getpid()}.tmp")
+        try:
+            with temp.open("wb") as stream:
+                np.savez_compressed(stream, embeddings=np.stack(vectors), available=np.array(available, dtype=bool))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, project_path)
+        finally:
+            temp.unlink(missing_ok=True)
         if i % 10 == 0:
             print(f"Обработано {i}/{len(groups)} проектов, {perf_counter() - begin:.1f} с", flush=True)
     pd.DataFrame(records).to_csv(LOCAL / "file_diagnostics.csv", index=False)
@@ -395,13 +568,13 @@ def extract(encoder: Encoder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("audit", "pilot", "budget", "extract"))
+    parser.add_argument("mode", choices=("audit", "transfer", "pilot", "budget", "extract"))
     parser.add_argument("--cache", type=Path)
     args = parser.parse_args()
-    if args.mode == "audit":
+    if args.mode in ("audit", "transfer"):
         if args.cache is None:
             parser.error("Для аудита нужен путь --cache")
-        audit(args.cache)
+        audit(args.cache.resolve(), transfer=args.mode == "transfer")
         return
     if args.mode == "budget":
         budget()

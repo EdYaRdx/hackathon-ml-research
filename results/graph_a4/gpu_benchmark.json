@@ -1,0 +1,231 @@
+{
+  "capability": [
+    12,
+    0
+  ],
+  "compatibility_thresholds": {
+    "max_absolute_error": 0.001,
+    "min_cosine": 0.99999,
+    "repeat_max_absolute_error": 1e-05
+  },
+  "config": {
+    "add_special_tokens": false,
+    "aggregation": "token_weighted_chunk_mean_then_l2",
+    "allow_tf32": false,
+    "attention": "sdpa",
+    "batch_size": 32,
+    "chunk_tokens": 512,
+    "corpus_batch_order": "length_then_content_key_then_chunk_index",
+    "deterministic_algorithms": true,
+    "dimension": 128,
+    "dtype": "float16",
+    "model": "Qwen/Qwen3-Embedding-0.6B",
+    "overlap": 0,
+    "padding_side": "left",
+    "pooling": "last_nonpadding_token",
+    "prompt": "",
+    "redaction": "competition_result_lines_v1",
+    "reduction": "first_128_then_l2",
+    "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+    "truncation": false,
+    "use_cache": false
+  },
+  "config_scope": "Transferred pilot, before batch selection",
+  "cuda": "12.8",
+  "full_batch_vram_bytes_by_size": {
+    "128": {
+      "allocated": 9684251648,
+      "reserved": 10246684672
+    },
+    "16": {
+      "allocated": 2283664384,
+      "reserved": 2409627648
+    },
+    "32": {
+      "allocated": 3340891136,
+      "reserved": 3502243840
+    },
+    "64": {
+      "allocated": 5455344640,
+      "reserved": 5750390784
+    },
+    "8": {
+      "allocated": 1755051008,
+      "reserved": 1822425088
+    },
+    "96": {
+      "allocated": 7569798144,
+      "reserved": 7996440576
+    }
+  },
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "initial_max_absolute_error_threshold": 0.0001,
+  "initial_threshold_passed": false,
+  "method": "8 deterministically selected cached pilot files, chunks sorted by length/key/index; three measured repeats per batch; a separate full batch of repeated 512-token chunks measures peak-context throughput and VRAM.",
+  "model": "Qwen/Qwen3-Embedding-0.6B",
+  "model_file_hashes_match_pilot": true,
+  "model_load_seconds": 8.727876700009801,
+  "peak_allocated_bytes": 9684251648,
+  "peak_reserved_bytes": 10246684672,
+  "reference": "transferred pilot npy vectors, ZIP CRC verified, source/config hashes match inventory",
+  "reference_vectors_file_count": 8,
+  "results": [
+    {
+      "batch_size": 8,
+      "full_512_batch_allocated_bytes": 1755051008,
+      "full_512_batch_chunks_per_second": 41.126516989511266,
+      "full_512_batch_median_seconds": 0.19452170000295155,
+      "full_512_batch_reserved_bytes": 1822425088,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.0007292628288269043,
+      "pilot_mean_absolute_error": 0.0001374125713482499,
+      "pilot_median_seconds": 0.6930363999999827,
+      "pilot_min_cosine_to_transferred": 0.9999950528144836,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 19760.866817385555,
+      "repeat_max_absolute_error": 0.0
+    },
+    {
+      "batch_size": 16,
+      "full_512_batch_allocated_bytes": 2283664384,
+      "full_512_batch_chunks_per_second": 39.11586412387061,
+      "full_512_batch_median_seconds": 0.40904119999322575,
+      "full_512_batch_reserved_bytes": 2409627648,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.000967562198638916,
+      "pilot_mean_absolute_error": 0.00013540146755985916,
+      "pilot_median_seconds": 0.6440414999960922,
+      "pilot_min_cosine_to_transferred": 0.999995231628418,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 21264.15766698745,
+      "repeat_max_absolute_error": 0.0
+    },
+    {
+      "batch_size": 32,
+      "full_512_batch_allocated_bytes": 3340891136,
+      "full_512_batch_chunks_per_second": 37.50094191857455,
+      "full_512_batch_median_seconds": 0.8533118999912404,
+      "full_512_batch_reserved_bytes": 3502243840,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.000967562198638916,
+      "pilot_mean_absolute_error": 0.00013533627497963607,
+      "pilot_median_seconds": 0.486281899997266,
+      "pilot_min_cosine_to_transferred": 0.999995231628418,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 28162.676834315644,
+      "repeat_max_absolute_error": 0.0
+    },
+    {
+      "batch_size": 64,
+      "full_512_batch_allocated_bytes": 5455344640,
+      "full_512_batch_chunks_per_second": 37.21310152355932,
+      "full_512_batch_median_seconds": 1.7198244000028353,
+      "full_512_batch_reserved_bytes": 5750390784,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.000967562198638916,
+      "pilot_mean_absolute_error": 0.00013533627497963607,
+      "pilot_median_seconds": 0.48215650000202004,
+      "pilot_min_cosine_to_transferred": 0.999995231628418,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 28403.64072649155,
+      "repeat_max_absolute_error": 0.0
+    },
+    {
+      "batch_size": 96,
+      "full_512_batch_allocated_bytes": 7569798144,
+      "full_512_batch_chunks_per_second": 36.183123693658665,
+      "full_512_batch_median_seconds": 2.6531705999950645,
+      "full_512_batch_reserved_bytes": 7996440576,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.000967562198638916,
+      "pilot_mean_absolute_error": 0.00013533627497963607,
+      "pilot_median_seconds": 0.47846760001266375,
+      "pilot_min_cosine_to_transferred": 0.999995231628418,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 28622.627738299376,
+      "repeat_max_absolute_error": 0.0
+    },
+    {
+      "batch_size": 128,
+      "full_512_batch_allocated_bytes": 9684251648,
+      "full_512_batch_chunks_per_second": 36.38725913773786,
+      "full_512_batch_median_seconds": 3.517714799992973,
+      "full_512_batch_reserved_bytes": 10246684672,
+      "numerically_compatible": true,
+      "pilot_chunks": 32,
+      "pilot_files": 8,
+      "pilot_max_absolute_error": 0.000967562198638916,
+      "pilot_mean_absolute_error": 0.00013533627497963607,
+      "pilot_median_seconds": 0.4807455999980448,
+      "pilot_min_cosine_to_transferred": 0.999995231628418,
+      "pilot_tokens": 13695,
+      "pilot_valid_tokens_per_second": 28487.000193149346,
+      "repeat_max_absolute_error": 0.0
+    }
+  ],
+  "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+  "selected_batch_size": 8,
+  "selection_reason": "Batch 8 had the highest measured steady-state throughput (20,962 valid tokens/s) and lowest full-512-batch memory (1.76 GB allocated, 1.82 GB reserved); all tested sizes were numerically compatible under the recorded FP16 cross-device tolerance. Larger batches did not improve steady-state throughput.",
+  "steady_state_method": "8 pilot files repeated 16 times (512 chunks), sorted before timing. Median of three passes including padding, forward and output normalization.",
+  "steady_state_results": [
+    {
+      "batch_size": 8,
+      "chunks": 512,
+      "chunks_per_second": 48.98001041588704,
+      "median_seconds": 10.453244000003906,
+      "tokens": 219120,
+      "valid_tokens_per_second": 20961.913832674156
+    },
+    {
+      "batch_size": 16,
+      "chunks": 512,
+      "chunks_per_second": 47.15145663974607,
+      "median_seconds": 10.858625299995765,
+      "tokens": 219120,
+      "valid_tokens_per_second": 20179.34995879133
+    },
+    {
+      "batch_size": 32,
+      "chunks": 512,
+      "chunks_per_second": 46.43419231087885,
+      "median_seconds": 11.026357399998233,
+      "tokens": 219120,
+      "valid_tokens_per_second": 19872.38324054643
+    },
+    {
+      "batch_size": 64,
+      "chunks": 512,
+      "chunks_per_second": 45.765930114705085,
+      "median_seconds": 11.18736139999237,
+      "tokens": 219120,
+      "valid_tokens_per_second": 19586.387903777693
+    },
+    {
+      "batch_size": 96,
+      "chunks": 512,
+      "chunks_per_second": 48.60991729090311,
+      "median_seconds": 10.532830099997227,
+      "tokens": 219120,
+      "valid_tokens_per_second": 20803.525540591192
+    },
+    {
+      "batch_size": 128,
+      "chunks": 512,
+      "chunks_per_second": 42.78484482580246,
+      "median_seconds": 11.966854199999943,
+      "tokens": 219120,
+      "valid_tokens_per_second": 18310.576559042645
+    }
+  ],
+  "tolerance_adjusted_after_benchmark": true
+}

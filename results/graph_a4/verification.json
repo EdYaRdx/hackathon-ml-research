@@ -1,0 +1,41 @@
+{
+  "a3_loho": {
+    "a3_max_score_difference": {
+      "dummy": 0.0,
+      "gin": 0.008453518152236938,
+      "lr_original": 5.671485503455642e-11,
+      "pooling": 0.0004255324602127075
+    },
+    "checked_ap": 728,
+    "ensemble_oof": 4976,
+    "max_ap_error": 3.3306690738754696e-16
+  },
+  "fixed_d_expanded": {
+    "a3_max_score_difference": {
+      "dummy": 0.0,
+      "gin": 0.0024621710181236267,
+      "lr_original": 4.614270077141214e-11,
+      "pooling": 5.960464477539063e-08
+    },
+    "checked_ap": 312,
+    "ensemble_oof": 2480,
+    "max_ap_error": 3.3306690738754696e-16
+  },
+  "fixed_d_reference": {
+    "a3_max_score_difference": {
+      "dummy": 0.0,
+      "gin": 0.000125885009765625,
+      "lr_original": 3.2763541879532454e-11,
+      "pooling": 0.0004631131887435913
+    },
+    "checked_ap": 312,
+    "ensemble_oof": 2480,
+    "max_ap_error": 2.220446049250313e-16
+  },
+  "repeat": {
+    "event": "cal-hacks-12-0",
+    "fits": 36,
+    "max_score_error": 0.0,
+    "predictions": 11196
+  }
+}
