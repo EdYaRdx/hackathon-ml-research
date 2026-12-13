@@ -1,4 +1,6 @@
-# Независимый аудит первого ML baseline
+# Проверка первого ML baseline
+
+Историческая проверка сочетала автоматизированное ИИ-ревью и отдельный повтор расчётов. Описание проверок относится к первому baseline.
 
 **Вердикт: PASS WITH FINDINGS.** Код и метрики воспроизводимы; подтверждённой ошибки, искажающей текущий эксперимент, не найдено. Главная оговорка — pooled Average Precision сопоставляет score разных fold-моделей. Baseline пригоден как технический ориентир для NumPy-реализации при точном совпадении preprocessing и objective; полученные метрики не доказывают качество предсказаний на будущих хакатонах.
 
@@ -52,15 +54,15 @@ Macro AP и суммы TP/FN/FP независимо пересчитаны по
 
 ## 6. Подтверждённые ошибки и ограничения
 
-**Подтверждённых ошибок кода или текущих численных результатов не найдено; исправления не вносились.** Независимый read-only Reviewer также не выявил code defect. Его основной finding совпал с методологической оговоркой ниже.
+**Подтверждённых ошибок кода или текущих численных результатов не найдено; исправления не вносились.** Автоматизированное ИИ-ревью также отметило методологическую оговорку о pooled AP.
 
 | Severity | Location | Finding | Classification and action |
 |---|---|---|---|
-| P2 | `../experiments/technology_baseline.py:334-354`; `technology_baseline_report.md:90-97` | Pooled AP ranks scores from eight separately fitted models. Fold score scales/calibration are not guaranteed comparable; `DummyClassifier` scores are each fold's train prior. Values 0.220 and 0.147 are correctly computed over pooled scores but can reflect between-fold score differences, not only within-event ranking. | Methodological limitation confirmed by Reviewer. No code correction; use macro AP as the cleaner primary summary and treat pooled AP as descriptive, not global ranking ability. |
+| P2 | `../experiments/technology_baseline.py:334-354`; `technology_baseline_report.md:90-97` | Pooled AP ranks scores from eight separately fitted models. Fold score scales/calibration are not guaranteed comparable; `DummyClassifier` scores are each fold's train prior. Values 0.220 and 0.147 are correctly computed over pooled scores but can reflect between-fold score differences, not only within-event ranking. | Methodological limitation noted in automated review. No code correction; use macro AP as the cleaner primary summary and treat pooled AP as descriptive, not global ranking ability. |
 | P2 | `../experiments/technology_baseline.py:206-214`; `data_audit_report.md:90-104` | There are only 8 event groups, winner share varies 9.2–28.2%, and TreeHacks appears in three years. | External validity is limited. Do not infer performance on arbitrary/future hackathons or claim precise between-event uncertainty. |
 | P2 | `technology_baseline_report.md:158-160`; `data_quality_eda_report.md:97-103` | Historical availability of `built_with` is unconfirmed; previous Devpost label spot-checks returned HTTP 403. | Already disclosed in prior reports. Retrospective snapshot classification only; no pre-event prediction claim and no independent ground-truth confirmation. |
 | P3 | `../experiments/technology_baseline.py:128,228-234,297-309`; `technology_baseline_report.md:154` | In train, `technology_count` equals the sum of binary indicators and is algebraically redundant. Many tags are rare; correlated-feature coefficients are not independent or causal effects. | Interpretation limitation already disclosed. Does not itself invalidate predictions; coefficients are educational diagnostics, not technology rankings. |
-| P3 | `../experiments/technology_baseline.py:96-111,125-133` | `load_data()` checks row count, classes, HackTech absence and one-to-one merge, but does not assert exact equality between analytical IDs and source IDs excluding HackTech. | Future-input guard gap only. Independent exact-ID comparison found no missing or extra IDs in this run; no observed result defect, so no code change. |
+| P3 | `../experiments/technology_baseline.py:96-111,125-133` | `load_data()` checks row count, classes, HackTech absence and one-to-one merge, but does not assert exact equality between analytical IDs and source IDs excluding HackTech. | Historical guard gap. Exact-ID comparison found no missing or extra IDs for that run. The current loader checks the exact ID set and the outcome/event for each ID. |
 
 Сравнение с `DummyClassifier(strategy="prior")` корректно для заданного trivial baseline: те же строки и folds, train-only prior, никакой информации из `X`. При доле победителей ниже 50% он предсказывает всех как non-winner, поэтому F1=0 — ожидаемое свойство baseline, а не свидетельство высокой практической ценности LR. Это отправная точка, не сильный конкурент.
 

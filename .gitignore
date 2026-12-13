@@ -33,3 +33,13 @@ dist/
 
 # Локальная практика может содержать исходные записи в outputs.
 /notebooks/00_data_exploration*.ipynb
+
+# Local development guidance and automation configuration
+/.omp/
+/AGENTS.md
+
+# Local credentials and tool sessions
+/.codex/
+/.venv-*/
+*.pem
+*.key
