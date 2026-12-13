@@ -4,20 +4,20 @@
 
 ## Среда
 
-Windows x64, CPython 3.12.14 (`uv` 0.12.9), отдельные среды `.venv/` для ML и `.venv-graphify/` для статического разбора. Команды явно используют исполняемые файлы виртуальных сред. `requirements-dev.txt` и исторические версии ML-пакетов не менялись.
+Windows x64, CPython 3.12.14 (`uv` 0.12.9), отдельные среды `.venv/` для ML и `.venv-graphify/` для статического разбора. Команды явно используют исполняемые файлы виртуальных сред. Первоначальные конфигурации сохранены без изменений в `requirements/archive/`.
 
 | Проверка | Результат |
 | --- | --- |
 | Существующие тесты (`python -B -m pytest -q -p no:cacheprovider` в новой `.venv`) | Прошли 47 тестов |
 | Graphify (`requirements-graphify.txt`) | Пакет PyPI `graphifyy==0.9.129`, 31 установленная версия сверена. Локальная проверка статического разбора без исполнения исходников дала семь узлов, 11 рёбер и схему версии 1. Хеш совпал с каноническим хешем синтетического пилота. Все шесть агрегатов получены существующим экстрактором. |
-| PyTorch + PyTorch Geometric (`requirements-gnn.txt`) | Установлены `torch==2.9.1+cu126`, `torch-geometric==2.8.1`. PyG Batch из двух синтетических графов, GINConv, pooling, BCE, backward и шаг Adam прошли на CPU и CUDA; logits совпали в допуске `torch.testing.assert_close`. |
+| PyTorch + PyTorch Geometric (`requirements/archive/requirements-gnn.txt`) | Установлены `torch==2.9.1+cu126`, `torch-geometric==2.8.1`. PyG Batch из двух синтетических графов, GINConv, pooling, BCE, backward и шаг Adam прошли на CPU и CUDA; logits совпали в допуске `torch.testing.assert_close`. |
 | CUDA | Сборка Torch CUDA 12.6, RTX 3060 Laptop 6 GiB (compute capability 8.6), NVIDIA 610.91 (CUDA UMD 13.3). Эта синтетическая проверка подтверждает совместимость среды. |
 
 Установка в чистые виртуальные окружения:
 
 ```bash
 uv venv .venv --python 3.12.14
-uv pip install --python .venv/Scripts/python.exe -r requirements-dev.txt -r requirements-gnn.txt -e .
+uv pip install --python .venv/Scripts/python.exe -r requirements/archive/requirements-dev.txt -r requirements/archive/requirements-gnn.txt -e .
 .venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider
 
 uv venv .venv-graphify --python 3.12.14

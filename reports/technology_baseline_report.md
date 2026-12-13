@@ -163,11 +163,11 @@ LogisticRegression превзошла Dummy по F1 в **3/8** events и по av
 
 ## Воспроизведение
 
-Python 3.12; версии и только прямые зависимости: [`requirements-ml.txt`](../requirements-ml.txt).
+Python 3.12; версии и только прямые зависимости: [`requirements-ml.txt`](../requirements/archive/requirements-ml.txt).
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt -e .
+uv pip install --python .venv/Scripts/python.exe -r requirements/archive/requirements-ml.txt -e .
 .venv/Scripts/python.exe experiments/technology_baseline.py
 ```
 

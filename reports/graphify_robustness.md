@@ -120,7 +120,7 @@ A3 сохраняет выполненное представление для �
 
 ## Воспроизведение
 
-Для инженерного разбора нужна закреплённая среда requirements-graphify.txt, для ML и ноутбука — requirements-dev.txt и requirements-gnn.txt с установленным пакетом проекта. Кэш A1/A2 остаётся в графовом worktree. Команды PowerShell запускаются из корня исследовательской ветки, выходные каталоги должны быть новыми.
+Для инженерного разбора нужна закреплённая среда `requirements-graphify.txt`, для исторического ML-прогона — архивные `requirements-dev.txt` и `requirements-gnn.txt` с установленным пакетом проекта. Кэш A1/A2 остаётся в графовом worktree. Команды PowerShell запускаются из корня исследовательской ветки, выходные каталоги должны быть новыми.
 
 ~~~powershell
 $cache = "C:/Projects/GitHub/hackathon-ml-research-gnn/data/graph_corpus"

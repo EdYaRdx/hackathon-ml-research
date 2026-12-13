@@ -1,0 +1,20 @@
+# Основная среда: Windows x64, CPython 3.12, CPU.
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.5.4
+pandas==3.1.1
+scikit-learn==1.9.1
+scipy==1.18.1
+threadpoolctl==3.8.0
+matplotlib==3.11.2
+ipykernel==7.4.0
+ipython==9.19.1
+pygments==2.21.0
+nbclient==0.11.0
+nbformat==5.11.1
+pytest==9.2.0
+torch==2.9.1+cpu
+torch-geometric==2.8.1
+tree-sitter==0.25.2
+tree-sitter-python==0.25.0
+tree-sitter-javascript==0.25.0
+tree-sitter-typescript==0.23.2

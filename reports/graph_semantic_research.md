@@ -36,7 +36,7 @@ A4 продолжает A3 от `e69b2b6`. Для 343 проектов, прош
 
 ## 3. Извлечение и GPU
 
-На Windows x64 установлены uv 0.13.15, CPython 3.12.14, PyTorch 2.9.1+cu128, PyG 2.8.1 и Transformers 4.57.6. RTX 5070 Ti, 16 ГиБ, sm_120, драйвер 616.56. [Отдельное окружение](../requirements-a4-rtx5070ti.txt) прошло проверку совместимости 89 пакетов.
+На Windows x64 установлены uv 0.13.15, CPython 3.12.14, PyTorch 2.9.1+cu128, PyG 2.8.1 и Transformers 4.57.6. RTX 5070 Ti, 16 ГиБ, sm_120, драйвер 616.56. [Отдельное окружение](../requirements/archive/requirements-a4-gpu.txt) прошло проверку совместимости 89 пакетов.
 
 ### Бенчмарк до обучения
 
@@ -190,7 +190,7 @@ A4 продолжает A3 от `e69b2b6`. Для 343 проектов, прош
 
 ### Повтор в PowerShell
 
-Для просмотра достаточно открыть [ноутбук](../notebooks/graph_semantic_research.ipynb) и выполнить Run All в CPU-среде из `requirements-notebooks.txt`. Для проверки готового локального расчёта используйте копию с сохранёнными локальными входами и доступом к путям, указанным в инвентаре. Запускайте команды из корня проекта. Скрипты сверки заново записывают сводки проверок. Последняя команда также повторяет один фолд и обновляет таблицу параметров.
+Для просмотра достаточно открыть [ноутбук](../notebooks/graph_semantic_research.ipynb) и выполнить Run All в основной CPU-среде из `requirements.txt`. Для проверки готового локального расчёта используйте копию с сохранёнными локальными входами и доступом к путям, указанным в инвентаре. Запускайте команды из корня проекта. Скрипты сверки заново записывают сводки проверок. Последняя команда также повторяет один фолд и обновляет таблицу параметров.
 
 ~~~powershell
 $py = '.venv-a4/Scripts/python.exe'
@@ -207,7 +207,7 @@ $env:TRANSFORMERS_OFFLINE = '1'
 
 ~~~powershell
 uv venv .venv-a4 --python 3.12.14
-uv pip install --python .venv-a4/Scripts/python.exe -r requirements-a4-rtx5070ti.txt
+uv pip install --python .venv-a4/Scripts/python.exe -r requirements/archive/requirements-a4-gpu.txt
 $py = '.venv-a4/Scripts/python.exe'
 $env:HF_HUB_OFFLINE = '1'
 $env:TRANSFORMERS_OFFLINE = '1'

@@ -10,7 +10,7 @@
 
 | Этап и ноутбук | Вопрос | Материалы |
 | --- | --- | --- |
-| 1. [Табличные модели](notebooks/research.ipynb) | Что дают технологии, метаданные и регуляризация на 2 161 проекте? | [Аудит и EDA](notebooks/data_analysis.ipynb) · [Baseline](notebooks/ml_baseline.ipynb) · [Реализация NumPy](notebooks/logistic_regression.ipynb) |
+| 1. [Общий обзор исследования](notebooks/research.ipynb) | Как работа проходит от табличных моделей к структурным и семантическим признакам? | [Табличный baseline и детали](notebooks/ml_baseline.ipynb) · [Реализация NumPy](notebooks/logistic_regression.ipynb) · [EDA](notebooks/data_analysis.ipynb) |
 | 2. [Корпус и графы](notebooks/gnn_research.ipynb) | Какие снимки пригодны для анализа и помогают ли связи на 155 проектах? | [A1](reports/graph_corpus.md) · [A2](reports/graph_a2_experiment.md) · [Exploratory D](reports/graph_exploratory.md) · [D2](reports/graph_d2.md) |
 | 3. [A3 · Полнота графов](notebooks/graphify_robustness.ipynb) | Что меняется при включении проверенных частей неполных графов? | [Методика A3](reports/graphify_robustness.md) · [Результаты](results/graph_a3/summary.csv) |
 | 4. [A4 · Семантика кода](notebooks/graph_semantic_research.ipynb) | Что добавляют эмбеддинги файлов и рёбра при одинаковых индикаторах качества? | [Отчёт A4](reports/graph_semantic_research.md) · [Все модели](results/graph_a4/summary-a3_loho.csv) · [Парные сравнения](results/graph_a4/macro_contrasts-a3_loho.csv) |
@@ -94,27 +94,35 @@ tests/              автоматизированные проверки
 
 ### Ноутбуки
 
-Для просмотра и **Run All** всех семи ноутбуков достаточно CPU и файла `requirements-notebooks.txt`. Среда включает CPU-сборку PyTorch и PyTorch Geometric, необходимые для синтетического примера GNN; CUDA, Graphify, веса Qwen и исследовательские данные не нужны. Ноутбуки читают опубликованные сводки, извлечение эмбеддингов и обучение на корпусе не запускаются.
-
-~~~powershell
-uv venv .venv-notebooks --python 3.12
-uv pip install --python .venv-notebooks\Scripts\python.exe -r requirements-notebooks.txt
-uv pip install --python .venv-notebooks\Scripts\python.exe -e .
-~~~
-
-В VS Code выберите ядро `.venv-notebooks\Scripts\python.exe`, установите расширение Jupyter и выполните **Run All**. Для установки зависимостей требуется сеть; после установки исполнение ноутбуков можно выполнять офлайн.
-
-### Тесты
-
-Набор `pytest` шире зависимостей ноутбуков. Для тестов модулей ML и GNN создайте отдельную среду по проверенной конфигурации:
+Основная CPU-среда подходит для всех семи ноутбуков и CPU-тестов. В неё входят CPU-сборка PyTorch и PyTorch Geometric для синтетического примера GNN. Три проверки, требующие CUDA, в ней пропускаются; для них используйте GPU-конфигурацию. CUDA, Graphify, веса Qwen и исследовательские данные для просмотра результатов не нужны; повторное извлечение эмбеддингов и обучение на корпусе не запускаются.
 
 ~~~powershell
 uv venv .venv --python 3.12
-uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt -r requirements-gnn.txt -e .
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt -e .
 .venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
 ~~~
 
-`requirements-gnn.txt` задаёт закреплённую сборку PyTorch 2.9.1+cu126, которая содержит CUDA runtime, но графовые проверки могут выполняться на CPU. Полный набор включает тесты AST/CST и потому требует дополнительных зависимостей Graphify. Для всех тестов используйте RTX-среду A4 либо установите в `.venv` также `requirements-graphify.txt`. Отдельные предупреждения Graphify запускаются в закреплённой среде из [инструкции подготовки GNN](reports/gnn_preparation.md).
+В VS Code выберите ядро `.venv\Scripts\python.exe`, установите расширение Jupyter и выполните **Run All**. Для установки зависимостей требуется сеть; после установки исполнение ноутбуков можно выполнять офлайн.
+
+### Тесты
+
+CPU-конфигурация уже содержит зависимости проекта и тестов. Для всех ноутбуков и модулей ML/GNN используйте одни и те же команды установки и проверки выше. Предобученная модель для тестов не требуется.
+
+Для работы с CUDA используйте GPU-конфигурацию, например на Windows:
+
+~~~powershell
+uv venv .venv-gpu --python 3.12
+uv pip install --python .venv-gpu\Scripts\python.exe -r requirements-gpu.txt -e .
+.venv-gpu\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
+~~~
+
+Отдельное окружение `requirements-graphify.txt` нужно только для статического разбора и регрессионных проверок Graphify. Подготовьте `.venv-graphify` по командам в [инструкции подготовки GNN](reports/gnn_preparation.md). Старые конфигурации ML, ноутбуков, GNN и A4 сохранены в [`requirements/archive/`](requirements/archive/); они нужны для восстановления зафиксированных исторических окружений.
+
+| Файл | Назначение |
+| --- | --- |
+| `requirements.txt` | Основное CPU-окружение: ноутбуки и CPU-тесты. |
+| `requirements-gpu.txt` | GPU-окружение для GNN и A4 на CUDA 12.8; имя не связано с моделью видеокарты. |
+| `requirements-graphify.txt` | Отдельный статический анализ Graphify; файл сохранён в исходном месте для проверки исторических хешей. |
 
 ### Повтор табличных экспериментов
 
@@ -126,7 +134,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt -r requ
 
 В [историческом отчёте A3](reports/graphify_robustness.md#воспроизведение) приведены команды на момент завершения этого этапа. Пути к локальным данным относятся к прежнему рабочему каталогу. Для A4 дополнительно нужны локальные веса, инвентарь файлов и сохранённые входы A3. [Инструкция A4](reports/graph_semantic_research.md#повтор-в-powershell) отделяет проверку готового расчёта от полного повтора в другой копии.
 
-Полный повтор A4 использует отдельную экспериментальную среду и локальные данные. В опубликованной проверке на Windows x64, CPython 3.12.14 применялась RTX 5070 Ti 16 ГиБ и сборка PyTorch 2.9.1+cu128. Только для воспроизведения этого расчёта используйте исторически закреплённый файл [`requirements-a4-rtx5070ti.txt`](requirements-a4-rtx5070ti.txt) и команды в [техническом отчёте A4](reports/graph_semantic_research.md#повтор-в-powershell). Он не нужен для просмотра ноутбуков.
+Полный повтор A4 использует отдельную экспериментальную среду и локальные данные. В опубликованной проверке на Windows x64, CPython 3.12.14 применялась RTX 5070 Ti 16 ГиБ и сборка PyTorch 2.9.1+cu128. Для восстановления этого расчёта сохранена исходная конфигурация [`requirements-a4-gpu.txt`](requirements/archive/requirements-a4-gpu.txt) и команда в [техническом отчёте A4](reports/graph_semantic_research.md#повтор-в-powershell). Для нового общего GPU-окружения используйте нейтральный `requirements-gpu.txt`.
 
 **Два ограничения воспроизводимости.** SHA-256 текущей реализации A3 отличается от исторического плана. Строгий аудит не пройден. На восьми файлах пилота максимальное расхождение координат между RTX 3060 Laptop и полным расчётом RTX 5070 Ti достигло 0,0011065. Превышены исходный допуск 0,0001 и расширенный после бенчмарка 0,001. Все итоговые векторы A4 относятся к единой конфигурации с батчем 8. [Исторические хеши](reports/graph_semantic_research.md#исторические-входы) · [Численная проверка](results/graph_a4/vector_checks.json)
 
