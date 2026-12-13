@@ -1,0 +1,11 @@
+{
+  "base_commit": "e69b2b6",
+  "branch": "codex/graphify-a4",
+  "classical_results_a4_available": false,
+  "full_extraction_run": false,
+  "gnn_results_a4_available": false,
+  "observed_pilot_unique_files": 8,
+  "reason": "estimated_full_extraction_2_82_hours_on_available_rtx3060_laptop",
+  "stage": "pilot_only",
+  "target_model_fits": 0
+}

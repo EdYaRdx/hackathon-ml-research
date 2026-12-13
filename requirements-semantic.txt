@@ -1,0 +1,13 @@
+# Отдельное окружение A4: CPython 3.12.14, CUDA 12.6, без изменения сред A1–A3.
+-r requirements-gnn.txt
+-r requirements-dev.txt
+transformers==4.57.6
+huggingface-hub==0.36.2
+safetensors==0.7.0
+tokenizers==0.22.2
+# Нужен для импорта проверки инвентаря A3; Graphify для эмбеддингов не запускается.
+tree-sitter==0.25.2
+# Грамматики для запуска существующих тестов синтаксического анализа.
+tree-sitter-python==0.25.0
+tree-sitter-javascript==0.25.0
+tree-sitter-typescript==0.23.2
