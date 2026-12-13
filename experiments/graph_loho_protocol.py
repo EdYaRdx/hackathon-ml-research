@@ -1,4 +1,4 @@
-"""Freeze an A2 manifest and common LOHO splits without fitting any ML model."""
+"""Фиксация аналитической когорты A2 и общих LOHO-разбиений без обучения."""
 from __future__ import annotations
 
 import argparse
@@ -49,18 +49,18 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     if args.output.exists():
-        p.error("Use a new local protocol path")
+        p.error("Укажите новый путь для файла протокола")
     if not args.output.resolve().is_relative_to(Path(__file__).resolve().parents[1] / "data"):
-        p.error("Protocol with project IDs must stay under ignored data/")
+        p.error("Протокол с ID проектов должен сохраняться в игнорируемом data/")
     raw = args.manifest.read_bytes()
     manifest = json.loads(raw)
     if "a2" not in manifest["summary"]:
-        p.error("Expected the versioned A2 manifest")
+        p.error("Нужен манифест с версией проверки A2")
     rows = [r for r in manifest["rows"] if r["retrospective_eligible"]]
     for key in ("project_id", "repo_id", "sha", "source_tree_sha256"):
         keys = [r[key] for r in rows]
         if any(not key for key in keys) or len(set(keys)) != len(keys):
-            raise ValueError(f"Retrospective cohort has missing or repeated {key}")
+            raise ValueError(f"В ретроспективной когорте отсутствует или повторяется {key}")
     projects, _ = load_data(args.source, args.analytical)
     projects = projects.set_index("project_id", drop=False)
     identity = {r["project_id"]: r for r in rows}
@@ -68,13 +68,13 @@ def main():
     for row in common.itertuples(index=False):
         source = identity[row.project_id]
         if row.hackathon != source["hackathon"] or row.outcome != source["outcome"] or source["strict_eligible"]:
-            raise ValueError("Inconsistent event, label or availability claim for an A2 row")
-    metadata_values(common)  # schema and completeness only; no fit or learned preprocessing
+            raise ValueError("Событие, метка или сведения о доступности расходятся со строкой A2")
+    metadata_values(common)  # Проверяет состав и значения метаданных без оценки параметров.
     counts = Counter((r["hackathon"], r["outcome"]) for r in rows)
     coverage = {e: {y: counts[e, y] for y in ("winner", "non_winner")} for e in sorted(common["hackathon"].unique())}
     events = [e for e, c in coverage.items() if sum(c.values()) >= MIN_PROJECTS and min(c.values()) >= MIN_PER_CLASS]
     if events != manifest["summary"]["eligible_events"]:
-        raise ValueError("Manifest coverage gate disagrees with joined labels")
+        raise ValueError("Покрытие в манифесте не совпадает с пересчётом по присоединённым меткам")
     mode = "primary_ready" if len(events) >= MIN_EVENTS else "exploratory_proposal_only"
     folds = []
     candidate = common.loc[common["hackathon"].isin(events)]
@@ -86,7 +86,7 @@ def main():
                       "train_sha256": digest_ids(train_ids), "test_sha256": digest_ids(test_ids)})
     expected_ids = sorted(candidate["project_id"])
     if folds and sorted(pid for fold in folds for pid in fold["test_ids"]) != expected_ids:
-        raise RuntimeError("LOHO holdouts do not partition the frozen experiment candidates")
+        raise RuntimeError("Тестовые части LOHO должны покрывать каждого кандидата ровно один раз")
     result = {"scenario": "retrospective_association", "mode": mode, "strict_forecasting": False,
               "manifest_sha256": sha256(raw).hexdigest(), "coverage": coverage, "retrospective_projects": len(rows),
               "source_sha256": sha256(args.source.read_bytes()).hexdigest(),
@@ -98,7 +98,7 @@ def main():
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.output.parent, delete=False) as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     Path(f.name).replace(args.output)
-    print(mode, "retrospective", len(rows), "frozen comparison (if approved)", len(expected_ids), "events", events)
+    print(mode, "ретроспективных проектов:", len(rows), "в когорте сравнения:", len(expected_ids), "события:", events)
 
 
 if __name__ == "__main__":

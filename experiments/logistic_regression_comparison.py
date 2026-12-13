@@ -1,4 +1,4 @@
-"""Сравнение NumPy Batch GD и sklearn lbfgs на прежних восьми LOHO-разбиениях."""
+"""Сравнение пакетного градиентного спуска NumPy и L-BFGS на восьми LOHO-разбиениях."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ from hackathon_ml.features.technology import encode_technology_fold
 from hackathon_ml.logistic_regression import NumpyLogisticRegression, loss_and_gradients
 
 ROOT = Path(__file__).resolve().parents[1]
-# Фиксированы до оценки test: шаг проверен на train, 5000 шагов ограничивают бюджет.
+# Шаг проверен по обучающей части. Число итераций ограничено до тестовой оценки.
 C = 1.0
 LEARNING_RATE = 1.0
 NUMPY_MAX_ITER = 5000
@@ -32,21 +32,21 @@ SKLEARN_TOL = 1e-8
 
 
 def run_comparison(output_dir: Path) -> pd.DataFrame:
-    """Сохраняет только агрегаты и историю objective; исходные записи не публикуются."""
+    """Сохраняет агрегаты сравнения и историю функции потерь."""
     data, _ = load_data(ROOT / f"data/raw/devpost-hacks-{REVISION}.jsonl",
                         ROOT / "data/processed/analytical_projects.csv")
     events = sorted(data.hackathon.unique())
     if len(events) != 8:
         raise RuntimeError("Ожидались прежние восемь хакатонов")
     result_rows, history_rows, difference_rows = [], [], []
-    # Одинаковое ограничение потоков для обоих fit; это не изменение оптимизатора.
+    # Число потоков одинаково для сопоставления времени обучения.
     with threadpool_limits(limits=1):
         for event in events:
             train, test = split_event(data, event)
             X_train, X_test, encoder, _ = encode_technology_fold(train, test)
             y_train = train.is_winner.to_numpy(dtype="int8")
             y_test = test.is_winner.to_numpy(dtype="int8")
-            # У lbfgs в закреплённом sklearn штраф к средней BCE равен 1/(C*N_train).
+            # Для средней BCE коэффициент L2 равен 1/(C*N_train), как в закреплённом sklearn.
             l2 = 1 / (C * len(train))
             models = {
                 "sklearn_lbfgs": LogisticRegression(C=C, solver="lbfgs", max_iter=SKLEARN_MAX_ITER,
@@ -92,7 +92,7 @@ def run_comparison(output_dir: Path) -> pd.DataFrame:
                 if numpy_model:
                     history_rows.extend({"heldout_hackathon": event, "iteration": i, "objective": value}
                                         for i, value in enumerate(history))
-            # Обе пары scores относятся к тем же строкам в том же порядке.
+            # Вероятности сравниваются попарно для одних и тех же проектов.
             for split, expected_length in [("train", len(train)), ("test", len(test))]:
                 reference, own = scores["sklearn_lbfgs"][split], scores["numpy_gd"][split]
                 if len(reference) != expected_length or len(own) != expected_length:

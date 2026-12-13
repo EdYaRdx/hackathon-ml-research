@@ -1,4 +1,4 @@
-"""Conservative AST symbol projection: staged files, marked symbols, evidenced edges."""
+"""Символьный граф из файлов и сущностей, подтверждённых синтаксическим разбором."""
 from collections import Counter
 
 import torch
@@ -9,6 +9,7 @@ from graphify_to_pyg import LANGUAGES, _CALLSITE
 
 
 def symbol_graph(raw, paths, files):
+    """Возвращает граф PyG и счётчики файлов, символов и связей по типам."""
     nodes, edges = validate_graph(raw)
     positions = {path: i for i, path in enumerate(paths)}
     assert len(positions) == files.num_nodes and len(positions) > 0
@@ -55,11 +56,11 @@ def symbol_graph(raw, paths, files):
     evidence.update(files=k, functions=int(x[:, -2].sum()), classes=int(x[:, -1].sum()),
                     within_file_calls=len(within_file))
     evidence["between_file_calls"] = evidence["calls"] - evidence["within_file_calls"]
-    # Membership is exposed both ways; original import and call directions are not reversed.
+    # Связи принадлежности двунаправленны. Импорты и вызовы сохраняют направление.
     all_edges = set().union(*pairs.values())
     all_edges.update((j, i) for relation in ("file_ownership", "class_ownership") for i, j in pairs[relation])
     edge_index = (torch.tensor(sorted(all_edges), dtype=torch.long).T.contiguous()
                   if all_edges else torch.empty((2, 0), dtype=torch.long))
     if evidence["functions"] != int(files.x[:, -2].sum()) or evidence["classes"] != int(files.x[:, -1].sum()):
-        raise ValueError("Symbol inventory differs from the qualified file feature counts")
+        raise ValueError("Число символов расходится со счётчиками проверенных файлов")
     return Data(x=x, edge_index=edge_index, num_nodes=len(x)), evidence

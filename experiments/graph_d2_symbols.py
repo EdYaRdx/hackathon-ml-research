@@ -1,4 +1,4 @@
-"""Matched two-layer GIN/pooling on the local AST symbol projection."""
+"""Сравнение двухслойной GIN и контроля без рёбер на символьных графах."""
 from collections import Counter
 from copy import copy
 from time import perf_counter
@@ -20,7 +20,7 @@ def load_symbols(inputs, protocol, cache):
     manifest_path = protocol.parent / "manifest.json"
     manifest = read_json(manifest_path)
     if digest(manifest_path) != inputs.fingerprint["input_sha256"]["manifest"]:
-        raise ValueError("Manifest changed before symbol projection")
+        raise ValueError("Манифест изменился до построения символьной проекции")
     graphs, audit, signatures = {}, Counter(), {}
     max_nodes = max_edges = 0
     for row in manifest["rows"]:
@@ -29,7 +29,7 @@ def load_symbols(inputs, protocol, cache):
             continue
         path = cache / "objects" / row["recipe"] / row["object"] / "graph.json"
         if digest(path) != row["graph_sha256"]:
-            raise ValueError("Symbol graph differs from its A2 fingerprint")
+            raise ValueError("Хеш символьного графа не совпадает с контрольной суммой A2")
         files = inputs.graphs[pid]
         graph, counts = symbol_graph(read_json(path), inputs.file_paths[pid], files)
         graph.validate(raise_on_error=True)
@@ -43,7 +43,7 @@ def load_symbols(inputs, protocol, cache):
         graphs[pid] = graph
         signatures[pid] = {"x": tensor_digest(graph.x), "edges": tensor_digest(graph.edge_index)}
     if set(graphs) != set(inputs.graphs):
-        raise ValueError("Symbol projection did not preserve the cohort")
+        raise ValueError("Символьная проекция изменила состав когорты")
     return graphs, {**audit, "max_nodes": max_nodes, "max_edges": max_edges}, signatures
 
 
@@ -62,7 +62,7 @@ def run_symbol_fold(graphs, frame, fold, config, predictions, fits, losses):
     def record(method, seed, split, scores):
         labels = ordered[split]
         if not np.isfinite(scores).all():
-            raise FloatingPointError(f"Non-finite {method}/{event} score")
+            raise FloatingPointError(f"Неконечная оценка для метода {method}, событие {event}")
         predictions.extend((method, event, seed, split, pid, int(y), float(p))
                            for (pid, y), p in zip(labels.items(), scores, strict=True))
 
@@ -85,4 +85,4 @@ def run_symbol_fold(graphs, frame, fold, config, predictions, fits, losses):
             losses.extend((method, event, tag, ep, value) for ep, value in enumerate(loss, 1))
             record(method, tag, "train", predict(model, train, config["batch_size"]))
             record(method, tag, "test", predict(model, test, config["batch_size"]))
-    print(f"Completed symbols {event}: {len(train)} train, {len(test)} test", flush=True)
+    print(f"Символьные графы, {event}: {len(train)} проектов в обучении, {len(test)} в тесте", flush=True)

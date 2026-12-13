@@ -1,4 +1,4 @@
-"""Вложенная групповая валидация L2/представления и train-only проверка шага GD."""
+"""Вложенный выбор признаков и L2. Проверка шага GD по обучающей выборке."""
 from __future__ import annotations
 
 import argparse
@@ -25,30 +25,31 @@ from hackathon_ml.logistic_regression import NumpyLogisticRegression, loss_and_g
 ROOT = Path(__file__).resolve().parents[1]
 COMPACT_METADATA = ("description_words", "tagline_words", "unique_github_repositories",
                     "readme_content_present", "video_link_present")
-# Сетка зафиксирована до новых outer-оценок. При равенстве предпочитаем контроль.
+# Сетка задана до внешней оценки. При равенстве выбирается контроль.
 C_VALUES = (1.0, 0.1, 10.0)
 VARIANTS = ("control", "compact", "compact_min_df3")
 GD_STEPS = (0.1, 0.2, 0.5, 1.0)
 
 
 def build_variants(train: pd.DataFrame, validation: pd.DataFrame) -> tuple[dict, np.ndarray]:
-    """Строит три представления; словарь, частоты и scaler определяются только train."""
-    a, b, _, _ = encode_technology_fold(train, validation)
-    m, n, _ = encode_metadata_fold(train, validation)
-    frequencies = a[:, :-1].sum(axis=0)
+    """Строит три представления. Словарь, частоты и масштабы определяются только по train."""
+    tags_train, tags_validation, _, _ = encode_technology_fold(train, validation)
+    meta_train, meta_validation, _ = encode_metadata_fold(train, validation)
+    frequencies = tags_train[:, :-1].sum(axis=0)
     compact = [METADATA_FEATURES.index(name) for name in COMPACT_METADATA]
-    # Count сохраняет все допустимые теги, включая отфильтрованные индикаторы.
+    # Счётчик учитывает и теги, чьи индикаторы исключены как редкие.
     keep = np.r_[frequencies >= 3, True]
     return {
-        "control": (np.column_stack((a, m)), np.column_stack((b, n))),
-        "compact": (np.column_stack((a, m[:, compact])), np.column_stack((b, n[:, compact]))),
-        "compact_min_df3": (np.column_stack((a[:, keep], m[:, compact])),
-                            np.column_stack((b[:, keep], n[:, compact]))),
+        "control": (np.column_stack((tags_train, meta_train)), np.column_stack((tags_validation, meta_validation))),
+        "compact": (np.column_stack((tags_train, meta_train[:, compact])),
+                    np.column_stack((tags_validation, meta_validation[:, compact]))),
+        "compact_min_df3": (np.column_stack((tags_train[:, keep], meta_train[:, compact])),
+                            np.column_stack((tags_validation[:, keep], meta_validation[:, compact]))),
     }, frequencies
 
 
 def fit_reference(X: np.ndarray, y: np.ndarray, C: float) -> tuple[LogisticRegression, bool]:
-    """Обучает прежний lbfgs; предупреждение о лимите сохраняется отдельно."""
+    """Обучает L-BFGS и отдельно возвращает признак достижения критерия остановки."""
     model = LogisticRegression(C=C, solver="lbfgs", max_iter=1000, tol=1e-8, random_state=0)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -57,7 +58,7 @@ def fit_reference(X: np.ndarray, y: np.ndarray, C: float) -> tuple[LogisticRegre
 
 
 def choose_candidate(scores: pd.DataFrame) -> dict:
-    """Выбирает средний inner AP; варианты с несошедшимся fit не участвуют."""
+    """Выбирает успешно обученную конфигурацию с наибольшим средним AP внутренней валидации."""
     candidates = []
     for (variant, C), group in scores.groupby(["variant", "C"], sort=False):
         if group.converged.all():
@@ -70,7 +71,7 @@ def choose_candidate(scores: pd.DataFrame) -> dict:
 
 
 def run_study(output: Path) -> pd.DataFrame:
-    """Оценивает только контроль и выбранный внутри train вариант на outer test."""
+    """На внешнем тесте сравнивает фиксированный контроль и вариант, выбранный внутри обучения."""
     data, _ = load_data(ROOT / f"data/raw/devpost-hacks-{REVISION}.jsonl",
                         ROOT / "data/processed/analytical_projects.csv")
     output.mkdir(parents=True, exist_ok=True)
@@ -105,7 +106,6 @@ def run_study(output: Path) -> pd.DataFrame:
             inner_rows.extend(current)
             choice = choose_candidate(pd.DataFrame(current))
             selections.append({"heldout_hackathon": heldout, "inner_folds": 7, **choice})
-            # Выбор зафиксирован до predict на outer test; контроль не подбирается.
             pd.DataFrame(selections).to_csv(output / "selected_config.csv", index=False)
             matrices, _ = build_variants(train, test)
             for strategy, variant, C in [("control", "control", 1.),
@@ -137,7 +137,7 @@ def run_study(output: Path) -> pd.DataFrame:
 
 
 def train_gd_probe(data: pd.DataFrame, output: Path) -> None:
-    """Сравнивает шаги на одном заранее выбранном outer-train, не оценивая test."""
+    """Сравнивает шаги NumPy по одной заранее выбранной внешней обучающей выборке."""
     heldout = sorted(data.hackathon.unique())[0]
     train = data.loc[data.hackathon != heldout].reset_index(drop=True)
     matrices, _ = build_variants(train, train)
@@ -166,7 +166,7 @@ def train_gd_probe(data: pd.DataFrame, output: Path) -> None:
                              for i, value in enumerate(model.loss_history_))
         except ValueError:
             rows.append({"learning_rate": step, "finite": False, "stop_reason": "numerical_failure"})
-    # Выбор по train objective среди монотонных конечных траекторий, без test AP.
+    # Среди конечных траекторий без роста выбирается наименьшее значение потерь на обучении.
     eligible = [r for r in rows if r["finite"] and r["loss_increases"] == 0]
     selected_step = min(eligible, key=lambda r: r["train_objective"])["learning_rate"] if eligible else None
     for row in rows:

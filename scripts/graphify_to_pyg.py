@@ -1,4 +1,4 @@
-"""Deterministic file graphs and fold-local scaling for numeric node features."""
+"""Преобразование Graphify в файловые графы и стандартизация числовых признаков узлов."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
@@ -27,7 +27,7 @@ _CALLSITE = re.compile(r"L[1-9]\d*(?:-L[1-9]\d*)?\Z")
 
 def _file_features(nodes: dict, files: tuple[str, ...], payloads: Mapping[str, bytes]) -> torch.Tensor:
     if set(payloads) != set(files):
-        raise ValueError("File features require exact staged inventory")
+        raise ValueError("Для вычисления признаков содержимое должно быть задано для каждого файла из инвентаря")
     positions = {path: i for i, path in enumerate(files)}
     x = torch.zeros((len(files), len(LANGUAGES) + len(NUMERIC_FILE_FEATURES)), dtype=torch.float32)
     for i, path in enumerate(files):
@@ -47,7 +47,7 @@ def _file_features(nodes: dict, files: tuple[str, ...], payloads: Mapping[str, b
 
 @dataclass(frozen=True)
 class FileFeatureScaler:
-    """Fit log1p numeric features over training files; language bits are fixed."""
+    """Оценивает среднее и масштаб числовых признаков после log1p по обучающим файлам."""
 
     mean: torch.Tensor
     scale: torch.Tensor
@@ -56,32 +56,32 @@ class FileFeatureScaler:
     def fit(cls, train_graphs: Iterable[Data]) -> FileFeatureScaler:
         rows = [g.x[:, len(LANGUAGES):] for g in train_graphs]
         if not rows or any(x.ndim != 2 or x.size(1) != len(NUMERIC_FILE_FEATURES) or not x.size(0) for x in rows):
-            raise ValueError("Training data must contain file features")
+            raise ValueError("Обучающие графы должны содержать признаки файлов")
         logged = torch.cat(rows).log1p()
         if not torch.isfinite(logged).all():
-            raise ValueError("Non-finite training file features")
+            raise ValueError("В обучающих признаках файлов есть неконечные значения")
         std, mean = torch.std_mean(logged, dim=0, correction=0)
         return cls(mean, torch.where(std > 0, std, 1))
 
     def transform(self, graph: Data) -> Data:
         x = graph.x
         if x.ndim != 2 or x.size(1) != len(LANGUAGES) + len(NUMERIC_FILE_FEATURES):
-            raise ValueError("Expected fixed language and numeric file features")
+            raise ValueError("В матрице должны быть языковые индикаторы и числовые признаки в заданном порядке")
         view = copy(graph)
         view.x = torch.cat((x[:, :len(LANGUAGES)], (x[:, len(LANGUAGES):].log1p() - self.mean) / self.scale), dim=-1)
         if not torch.isfinite(view.x).all():
-            raise ValueError("Non-finite transformed file features")
+            raise ValueError("После стандартизации в признаках файлов появились неконечные значения")
         return view
 
 
 def build_file_graph(graph: dict, inventory: Iterable[str], *, include_calls: bool = False,
                      payloads: Mapping[str, bytes] | None = None) -> tuple[Data, tuple[str, ...]]:
-    """Project onto files; extra calls require a directly extracted local call site."""
+    """Строит граф файлов. Дуга вызова требует места вызова, найденного статическим разбором."""
     nodes, edges = validate_graph(graph)
     files = tuple(sorted(inventory))
     positions = {path: i for i, path in enumerate(files)}
     if not files or len(positions) != len(files):
-        raise ValueError("File inventory must be nonempty and unique")
+        raise ValueError("Инвентарь файлов должен быть непустым и содержать уникальные пути")
     local = {node_id: positions[node["source_file"]] for node_id, node in nodes.items()
              if node.get("_origin") == "ast" and node.get("file_type") == "code"
              and node.get("source_file") in positions}
@@ -99,6 +99,7 @@ def build_file_graph(graph: dict, inventory: Iterable[str], *, include_calls: bo
                 and nodes[target_id].get("_callable") is True)
         if (imports or call) and start is not None and end is not None and start != end:
             pairs.add((start, end))
+    # PyG ожидает две строки: индексы источников и индексы целей, даже при отсутствии рёбер.
     edge_index = (torch.tensor(tuple(zip(*sorted(pairs))), dtype=torch.long) if pairs
                   else torch.empty((2, 0), dtype=torch.long))
     x = (torch.ones((len(files), 1), dtype=torch.float32) if payloads is None
@@ -108,7 +109,7 @@ def build_file_graph(graph: dict, inventory: Iterable[str], *, include_calls: bo
 
 def load_file_graph(object_dir: Path, *, include_calls: bool = False, file_features: bool = False,
                     requalification: tuple[dict, Path] | None = None) -> tuple[Data, tuple[str, ...]]:
-    """Load a qualified cache object or an explicitly bound A2 warning certificate."""
+    """Загружает проверенный граф из кэша и при необходимости сверяет сертификат A2."""
     record = json.loads((object_dir / "result.json").read_bytes())
     source = object_dir / "source"
     graph = object_dir / "graph.json"
@@ -119,13 +120,13 @@ def load_file_graph(object_dir: Path, *, include_calls: bool = False, file_featu
         if (row.get("status") != "qualified" or row.get("object") != object_dir.name
                 or any(row.get(key) != record.get(key) for key in (*hashes, "recipe", "sha", "repo_id"))
                 or sha256(review.read_bytes()).hexdigest() != row.get("a2_review_sha256")):
-            raise ValueError("A2 qualification is not bound to this object")
+            raise ValueError("Сертификат A2 не соответствует объекту кэша")
         record = row
     if record.get("usable_for_ml") is not True or record.get("cst_error_files") != 0:
-        raise ValueError("Cache object was not technically qualified")
+        raise ValueError("Граф из кэша не прошёл техническую проверку")
     current = extract_graph_features(graph, source, object_dir / "parser.log", review if review.is_file() else None)
     if not current["usable_for_ml"] or any(current.get(key) != record.get(key) for key in hashes):
-        raise ValueError("Cache object disagrees with its qualified inputs")
+        raise ValueError("Граф из кэша расходится с проверенными входными данными")
     inventory = {p.relative_to(source).as_posix(): p for p in source.rglob("*") if p.is_file() and not p.is_symlink()
                  and p.suffix.lower() in SUFFIXES and not p.name.endswith((".min.js", ".d.ts"))
                  and not EXCLUDED.intersection(p.relative_to(source).parts)}

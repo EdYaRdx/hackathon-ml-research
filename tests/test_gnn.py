@@ -1,4 +1,4 @@
-"""Synthetic controls only: no corpus sampling or tuning in model tests."""
+"""Проверки графовой сети на небольших синтетических примерах."""
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -20,7 +20,7 @@ def permuted(graph, perm):
 
 
 @pytest.mark.parametrize("message_passing", [True, False])
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"))])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA недоступна"))])
 def test_variable_batch_permutation_and_gradients(message_passing, device):
     torch.manual_seed(7)
     star = shape_graph(6, True)
@@ -76,7 +76,7 @@ def test_fit_rejects_a_one_shot_iterator_before_updating_weights():
     assert all(torch.equal(value, original[key]) for key, value in model.state_dict().items())
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA недоступна")
 def test_cuda_fit_runs_adam_on_a_cpu_dataloader():
     torch.manual_seed(7)
     model = GraphClassifier(1)

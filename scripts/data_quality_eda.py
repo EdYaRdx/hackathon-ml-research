@@ -55,7 +55,7 @@ ANALYTICAL_FIELDS = [
 def read_rows() -> list[dict]:
     """Читает закреплённый JSONL; при отсутствии файла предлагает запустить аудит."""
     if not SOURCE.is_file():
-        raise FileNotFoundError(f"Pinned source cache missing: {SOURCE}; run scripts/data_audit.py first")
+        raise FileNotFoundError(f"Не найден JSONL закреплённой версии: {SOURCE}. Запустите scripts/data_audit.py")
     return read_jsonl(SOURCE)
 
 
@@ -336,7 +336,7 @@ def build_stratified_sample(projects: list[dict]) -> list[dict]:
             if group:
                 sample.append(rng.choice(group))
     if len(sample) > MAX_SAMPLE_PROJECTS:
-        raise RuntimeError("Stratified sample exceeds the 100-project cap")
+        raise RuntimeError("Стратифицированная выборка превышает предел в 100 проектов")
     return sample
 
 
@@ -471,7 +471,7 @@ def write_svg(path: Path, width: int, height: int, title: str, body: str) -> Non
 
 def chart_events(events: list[dict]) -> None:
     width, height, x0, chart_w, row_h = 900, 430, 260, 440, 38
-    body = [svg_text(x0, 60, "Winner share among known outcomes", "muted", 13)]
+    body = [svg_text(x0, 60, "Доля победителей среди проектов с известным исходом", "muted", 13)]
     for i, row in enumerate(events):
         y = 88 + i * row_h
         share = row["winner_share"] or 0
@@ -479,55 +479,55 @@ def chart_events(events: list[dict]) -> None:
         body.append(f'<rect x="{x0}" y="{y - 10}" width="{chart_w}" height="17" rx="4" class="track"/>')
         body.append(f'<rect x="{x0}" y="{y - 10}" width="{chart_w * share / .35:.1f}" height="17" rx="4" class="winner"/>')
         body.append(svg_text(x0 + chart_w + 12, y + 5, f"{share:.1%}  ({row['winners']}/{row['projects']})", "", 13))
-    body.append(svg_text(x0, height - 20, "HackTech 2026 omitted: results unpublished when collected.", "muted", 12))
-    write_svg(EDA_RESULTS / "eda_event_winner_share.svg", width, height, "Known winner share varies across hackathons", "".join(body))
+    body.append(svg_text(x0, height - 20, "На момент сбора итоги HackTech 2026 ещё не были опубликованы.", "muted", 12))
+    write_svg(EDA_RESULTS / "eda_event_winner_share.svg", width, height, "Доля победителей по хакатонам", "".join(body))
 
 
 def chart_technologies(technology_summary: list[dict], total_known: int) -> None:
     top = technology_summary[:12]
     width, height, x0, chart_w = 980, 130 + 38 * len(top), 250, 420
-    body = [svg_text(x0, 60, "Project prevalence by known outcome", "muted", 13),
-            svg_text(x0, 82, "Winner", "winner", 12), svg_text(x0 + 100, 82, "Non-winner", "nonwinner", 12)]
+    body = [svg_text(x0, 60, "Доля проектов с тегом внутри каждого класса", "muted", 13),
+            svg_text(x0, 82, "Победители", "winner", 12), svg_text(x0 + 100, 82, "Остальные", "nonwinner", 12)]
     for i, row in enumerate(top):
         y = 110 + i * 38
         win_rate, non_rate = row["winner_prevalence"], row["non_winner_prevalence"]
         body.append(svg_text(x0 - 14, y + 7, row["technology"], "", 13, "end"))
         body.append(f'<rect x="{x0}" y="{y - 7}" width="{chart_w * win_rate / .8:.1f}" height="11" rx="3" class="winner"/>')
         body.append(f'<rect x="{x0}" y="{y + 7}" width="{chart_w * non_rate / .8:.1f}" height="11" rx="3" class="nonwinner"/>')
-        body.append(svg_text(x0 + chart_w + 10, y + 3, f"W {win_rate:.1%}, n={row['winner_projects']}", "muted", 11))
-        body.append(svg_text(x0 + chart_w + 10, y + 17, f"NW {non_rate:.1%}, n={row['non_winner_projects']}", "muted", 11))
-    body.append(svg_text(x0, height - 14, f"Top tags by total projects; n={total_known}.", "muted", 12))
-    write_svg(EDA_RESULTS / "eda_top_technologies.svg", width, height, "Technology tags are uneven across classes", "".join(body))
+        body.append(svg_text(x0 + chart_w + 10, y + 3, f"Победители {win_rate:.1%}, n={row['winner_projects']}", "muted", 11))
+        body.append(svg_text(x0 + chart_w + 10, y + 17, f"Остальные {non_rate:.1%}, n={row['non_winner_projects']}", "muted", 11))
+    body.append(svg_text(x0, height - 14, f"Самые частые теги среди {total_known} проектов.", "muted", 12))
+    write_svg(EDA_RESULTS / "eda_top_technologies.svg", width, height, "Распространённость технологий по классам", "".join(body))
 
 
 def chart_availability(intersections: list[dict]) -> None:
     ordered = sorted(intersections, key=lambda r: (r["projects"], r["github_url_present"], r["readme_content_present"], r["video_link_present"]))
     width, height, x0, chart_w, row_h = 940, 80 + 35 * len(ordered), 270, 460, 35
-    body = [svg_text(x0, 60, "Projects per URL/README/video combination", "muted", 13)]
+    body = [svg_text(x0, 60, "Число проектов по сочетаниям материалов", "muted", 13)]
     for i, row in enumerate(ordered):
-        label = f"GitHub {'Y' if row['github_url_present'] else 'N'} / README {'Y' if row['readme_content_present'] else 'N'} / video {'Y' if row['video_link_present'] else 'N'}"
+        label = f"GitHub {'+' if row['github_url_present'] else '−'} / README {'+' if row['readme_content_present'] else '−'} / Видео {'+' if row['video_link_present'] else '−'}"
         y = 91 + i * row_h
         body.append(svg_text(x0 - 14, y + 5, label, "", 13, "end"))
         body.append(f'<rect x="{x0}" y="{y - 9}" width="{chart_w * row["projects"] / max(1, max(x["projects"] for x in ordered)):.1f}" height="18" rx="4" class="track"/>')
-        body.append(svg_text(x0 + chart_w + 12, y + 5, f"{row['projects']} (W {row['winners']}, NW {row['non_winners']})", "", 12))
-    write_svg(EDA_RESULTS / "eda_link_coverage.svg", width, height, "Link and documentation coverage intersection", "".join(body))
+        body.append(svg_text(x0 + chart_w + 12, y + 5, f"{row['projects']} (победители {row['winners']}, остальные {row['non_winners']})", "", 12))
+    write_svg(EDA_RESULTS / "eda_link_coverage.svg", width, height, "Доступность ссылок и материалов", "".join(body))
 
 
 def chart_lengths(text_summary: list[dict]) -> None:
     data = [row for row in text_summary if row["measure"] in {"description_chars", "tagline_chars"}]
     width, height, x0, chart_w = 900, 250, 250, 450
     maxval = max((row["p50"] or 0 for row in data), default=1)
-    body = [svg_text(x0, 60, "Median characters; bars share a common scale", "muted", 13)]
+    body = [svg_text(x0, 60, "Медианная длина в символах, единая шкала", "muted", 13)]
     for i, row in enumerate(data):
         y = 100 + i * 42
-        label = f"{row['measure'].replace('_chars', '')} / {row['outcome']}"
+        measure = "Описание" if row["measure"] == "description_chars" else "Слоган"
+        outcome_label = "победители" if row["outcome"] == "winner" else "остальные"
+        label = f"{measure} / {outcome_label}"
         barcls = "winner" if row["outcome"] == "winner" else "nonwinner"
         body.append(svg_text(x0 - 14, y + 5, label, "", 13, "end"))
         body.append(f'<rect x="{x0}" y="{y - 9}" width="{chart_w * (row["p50"] or 0) / maxval:.1f}" height="18" rx="4" class="{barcls}"/>')
-        body.append(svg_text(x0 + chart_w + 12, y + 5, f"p50={row['p50']}  p90={row['p90']}  observed={row['observed']}", "", 12))
-
-
-    write_svg(EDA_RESULTS / "eda_text_lengths.svg", width, height, "Median description and tagline lengths by outcome", "".join(body))
+        body.append(svg_text(x0 + chart_w + 12, y + 5, f"p50={row['p50']}  p90={row['p90']}  наблюдений={row['observed']}", "", 12))
+    write_svg(EDA_RESULTS / "eda_text_lengths.svg", width, height, "Длина описания и слогана по классам", "".join(body))
 
 
 def main() -> int:
@@ -539,11 +539,11 @@ def main() -> int:
     projects_all = [make_project(row) for row in raw]
     project_ids = [project["project_id"] for project in projects_all]
     if any(not project_id for project_id in project_ids) or len(project_ids) != len(set(project_ids)):
-        raise RuntimeError("Source does not contain one unique non-empty project_id per row")
+        raise RuntimeError("В каждой строке источника нужен непустой уникальный project_id")
     projects = [project for project in projects_all if project["outcome"] is not None]
     summary = summarize(raw, projects_all)
     if len(projects) != 2161:
-        raise RuntimeError(f"Known-outcome analytical subset has {len(projects)} rows; expected 2161")
+        raise RuntimeError(f"В выборке с известным исходом {len(projects)} строк. Ожидалось 2161")
 
     OUT.mkdir(parents=True, exist_ok=True)
     write_csv(OUT / "analytical_projects.csv", analytical_rows(projects), ANALYTICAL_FIELDS)

@@ -1,4 +1,4 @@
-"""The conservative projection must not confuse external or inferred links with evidence."""
+"""Проверка отбора статически подтверждённых локальных связей."""
 from pathlib import Path
 import sys
 

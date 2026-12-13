@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 
 @unittest.skipUnless(importlib.util.find_spec("tree_sitter_python") and importlib.util.find_spec("tree_sitter_javascript"),
-                     "Run with the pinned Graphify environment")
+                     "Нужна закреплённая среда Graphify")
 class WarningReviewTests(unittest.TestCase):
     def review(self, extension, statement, trailer="", *, changed=False, import_line=None):
         with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):

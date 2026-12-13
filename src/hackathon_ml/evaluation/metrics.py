@@ -1,12 +1,18 @@
-"""Метрики положительного класса winner."""
+"""Метрики по проектам-победителям."""
 from __future__ import annotations
 
 import numpy as np
-from sklearn.metrics import average_precision_score, confusion_matrix, f1_score, precision_score, recall_score
+from sklearn.metrics import (
+    average_precision_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 
 
 def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, p_winner: np.ndarray) -> dict:
-    """Считает precision/recall/F1 по готовым решениям, AP — по непрерывным оценкам."""
+    """Считает точность, полноту и F1 по меткам, AP — по оценкам вероятности победы."""
     # Явный порядок классов фиксирует расположение TN, FP, FN, TP в матрице.
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     return {
