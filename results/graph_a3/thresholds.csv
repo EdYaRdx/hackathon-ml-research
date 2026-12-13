@@ -1,0 +1,4 @@
+threshold_pct,full,partial,technical_eligible,retrospective_eligible
+80,230,150,394,380
+90,230,113,356,343
+95,230,87,330,317

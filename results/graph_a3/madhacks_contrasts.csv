@@ -1,0 +1,11 @@
+diagnostic,model,control,macro_delta_ap
+all_seven,lr_files,lr_original,-0.08836311902200328
+all_seven,lr_syntax,lr_files,-0.002999394497165242
+all_seven,lr_graph,lr_syntax,-0.03911704775443273
+all_seven,gin,pooling,0.05804038114972496
+all_seven,gin_tabular,gin,0.0055099647414983965
+without_madhacks,lr_files,lr_original,-0.019756972192337074
+without_madhacks,lr_syntax,lr_files,-0.003499293580026125
+without_madhacks,lr_graph,lr_syntax,0.004363444286495072
+without_madhacks,gin,pooling,0.06771377800801251
+without_madhacks,gin_tabular,gin,-0.021349485579363003
