@@ -1,0 +1,9 @@
+{
+  "device": "cpu",
+  "fits": 140,
+  "plan_sha256": "e3b8ee162b1daef2199df668439f4f89b797553b7c13aff952e304d80bed89f8",
+  "python": "3.12.14",
+  "threads": 1,
+  "torch": "2.9.1+cu126",
+  "wall_seconds": 267.1795521999884
+}

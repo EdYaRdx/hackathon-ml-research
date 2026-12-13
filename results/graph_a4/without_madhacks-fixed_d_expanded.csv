@@ -1,0 +1,17 @@
+model,macro_test_ap,series
+dummy,0.1851931767780295,fixed_d_expanded
+gin,0.20402674978424215,fixed_d_expanded
+gin_quality,0.21191151351836812,fixed_d_expanded
+gin_quality_tabular,0.23031059972408227,fixed_d_expanded
+gin_semantic,0.21232089959540137,fixed_d_expanded
+gin_semantic_tabular,0.23554627572781758,fixed_d_expanded
+lr_original,0.31517676876078043,fixed_d_expanded
+lr_original_quality,0.3262970260648044,fixed_d_expanded
+lr_original_semantic,0.3223613520088236,fixed_d_expanded
+lr_quality,0.25866272036214205,fixed_d_expanded
+lr_semantic,0.26659155124583406,fixed_d_expanded
+pooling,0.19173088595960355,fixed_d_expanded
+pooling_quality,0.20518461200703855,fixed_d_expanded
+pooling_quality_tabular,0.2490822931302691,fixed_d_expanded
+pooling_semantic,0.23669116934127188,fixed_d_expanded
+pooling_semantic_tabular,0.27569081824882813,fixed_d_expanded

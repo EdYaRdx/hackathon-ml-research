@@ -1,0 +1,15 @@
+{
+  "base_commit": "e69b2b6",
+  "branch": "codex/graphify-a4",
+  "classical_results_a4_available": true,
+  "full_extraction_run": true,
+  "gnn_results_a4_available": true,
+  "observed_pilot_unique_files": 8,
+  "stage": "completed",
+  "target_model_fits": 360,
+  "classical_fits": 60,
+  "neural_fits": 300,
+  "a3_implementation_hash_matches": false,
+  "a3_plan_rebuilt_except_implementation_hash": true,
+  "pilot_full_corpus_max_abs_within_0_001": false
+}

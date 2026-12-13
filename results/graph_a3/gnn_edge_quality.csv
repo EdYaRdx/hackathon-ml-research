@@ -1,0 +1,7 @@
+category,edge_state,projects
+full,confirmed_zero,13
+full,observed_edges,154
+full,unknown_empty,42
+partial,confirmed_zero,7
+partial,observed_edges,37
+partial,unknown_empty,58

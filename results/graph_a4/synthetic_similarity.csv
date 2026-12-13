@@ -1,0 +1,4 @@
+first,second,cosine
+sum_loop,sum_builtin,0.8348981738090515
+sum_loop,http,0.5689273476600647
+sum_builtin,http,0.5573117733001709

@@ -1,0 +1,9 @@
+sample,dimension,norm,chunks,tokens,processed_fraction,retained_char_fraction,status
+1,128,1.0,1,244,1.0,1.0,success
+2,128,1.0,2,698,1.0,1.0,success
+3,128,1.0,8,3650,1.0,1.0,success
+4,128,1.0,2,534,1.0,1.0,success
+5,128,1.0,8,3880,1.0,1.0,success
+6,128,0.9999999403953552,1,39,1.0,1.0,success
+7,128,1.0,6,2635,1.0,1.0,success
+8,128,1.0,4,2015,1.0,1.0,success

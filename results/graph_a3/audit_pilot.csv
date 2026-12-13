@@ -1,0 +1,7 @@
+a2_status,sampled,full,partial,syntax_errors,verified_files,source_files
+,8,8,0,0,132,154
+graph_inventory_mismatch,14,0,0,7,0,771
+no_local_callable_denominator,6,0,3,0,11,27
+parser_diagnostics_require_review,7,0,7,0,156,233
+syntax_cst_incomplete,4,0,4,8,82,176
+syntax_parse_incomplete,7,0,2,0,20,136

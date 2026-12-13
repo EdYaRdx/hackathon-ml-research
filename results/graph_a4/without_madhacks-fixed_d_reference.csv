@@ -1,0 +1,17 @@
+model,macro_test_ap,series
+dummy,0.1851931767780295,fixed_d_reference
+gin,0.22045541921878561,fixed_d_reference
+gin_quality,0.211310880027931,fixed_d_reference
+gin_quality_tabular,0.21126433346700013,fixed_d_reference
+gin_semantic,0.27295105923771873,fixed_d_reference
+gin_semantic_tabular,0.24353620488441066,fixed_d_reference
+lr_original,0.24270233410767697,fixed_d_reference
+lr_original_quality,0.24700547384872298,fixed_d_reference
+lr_original_semantic,0.250619829585062,fixed_d_reference
+lr_quality,0.22977277261759002,fixed_d_reference
+lr_semantic,0.2492213971236633,fixed_d_reference
+pooling,0.23231929157704423,fixed_d_reference
+pooling_quality,0.22441638307435038,fixed_d_reference
+pooling_quality_tabular,0.2267351901286082,fixed_d_reference
+pooling_semantic,0.2775762820235166,fixed_d_reference
+pooling_semantic_tabular,0.2583495332275871,fixed_d_reference

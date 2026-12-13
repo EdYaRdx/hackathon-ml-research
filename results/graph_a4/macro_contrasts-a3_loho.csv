@@ -1,0 +1,17 @@
+model,control,macro_delta_ap,positive_events,series
+gin,pooling,0.058024739441536695,5,a3_loho
+gin_quality,gin,0.008762354918904227,4,a3_loho
+gin_quality,pooling_quality,0.06337646988209641,5,a3_loho
+gin_quality_tabular,pooling_quality_tabular,-0.056455319728389096,1,a3_loho
+gin_semantic,gin_quality,-0.083806825381652,0,a3_loho
+gin_semantic,pooling_semantic,-0.019546562172937147,2,a3_loho
+gin_semantic_tabular,gin_quality_tabular,-0.0006860028327401577,2,a3_loho
+gin_semantic_tabular,lr_original,-0.11379652407117387,1,a3_loho
+gin_semantic_tabular,pooling_semantic_tabular,-0.00041201320350683516,4,a3_loho
+lr_original_quality,lr_original,-0.08547968524597412,4,a3_loho
+lr_original_semantic,lr_original,-0.08731798659949368,4,a3_loho
+lr_original_semantic,lr_original_quality,-0.0018383013535195891,2,a3_loho
+lr_semantic,lr_quality,0.021680371479092447,4,a3_loho
+pooling_quality,pooling,0.003410624478344508,3,a3_loho
+pooling_semantic,pooling_quality,-0.0008837933266184483,3,a3_loho
+pooling_semantic_tabular,pooling_quality_tabular,-0.05672930935762242,1,a3_loho
