@@ -10,7 +10,7 @@
 
 | Этап и ноутбук | Вопрос | Материалы |
 | --- | --- | --- |
-| 1. [Общий обзор исследования](notebooks/research.ipynb) | Как работа проходит от табличных моделей к структурным и семантическим признакам? | [Табличный baseline и детали](notebooks/ml_baseline.ipynb) · [Реализация NumPy](notebooks/logistic_regression.ipynb) · [EDA](notebooks/data_analysis.ipynb) |
+| 1. [Общий обзор: от табличных моделей к семантике кода](notebooks/research.ipynb) | Как работа проходит от табличных моделей к структурным и семантическим признакам? | [Табличный baseline и детали](notebooks/ml_baseline.ipynb) · [Реализация NumPy](notebooks/logistic_regression.ipynb) · [EDA](notebooks/data_analysis.ipynb) |
 | 2. [Корпус и графы](notebooks/gnn_research.ipynb) | Какие снимки пригодны для анализа и помогают ли связи на 155 проектах? | [A1](reports/graph_corpus.md) · [A2](reports/graph_a2_experiment.md) · [Exploratory D](reports/graph_exploratory.md) · [D2](reports/graph_d2.md) |
 | 3. [A3 · Полнота графов](notebooks/graphify_robustness.ipynb) | Что меняется при включении проверенных частей неполных графов? | [Методика A3](reports/graphify_robustness.md) · [Результаты](results/graph_a3/summary.csv) |
 | 4. [A4 · Семантика кода](notebooks/graph_semantic_research.ipynb) | Что добавляют эмбеддинги файлов и рёбра при одинаковых индикаторах качества? | [Отчёт A4](reports/graph_semantic_research.md) · [Все модели](results/graph_a4/summary-a3_loho.csv) · [Парные сравнения](results/graph_a4/macro_contrasts-a3_loho.csv) |
