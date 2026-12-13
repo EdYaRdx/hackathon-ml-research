@@ -34,7 +34,7 @@ def known_outcome(row: dict) -> str | None:
 
 
 def readme_repos(row: dict) -> set[str]:
-    """Возвращает repo с непустым текстом README в той же записи."""
+    """Возвращает идентификаторы репозиториев, для которых в записи есть непустой README."""
     repos = set()
     for entry in row.get("readmes") or []:
         entry = entry or {}

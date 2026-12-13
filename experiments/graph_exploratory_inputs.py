@@ -1,4 +1,4 @@
-"""Read and fingerprint the approved corpus; prepare fold-local feature blocks."""
+"""Сверка графовых входов и подготовка признаков для отдельных разбиений."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -64,13 +64,13 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
             or hashes["a1"] != manifest["summary"]["a2"]["base_manifest_sha256"]
             or hashes["source"] != frozen["source_sha256"] or hashes["analytical"] != frozen["analytical_sha256"]
             or frozen["mode"] != "exploratory_proposal_only" or frozen["strict_forecasting"] or frozen["model_fits_run"]):
-        raise ValueError("Inputs must match the approved, unfitted A2 exploratory protocol")
+        raise ValueError("Входы должны соответствовать протоколу A2, сохранённому до обучения")
     counts = EXPECTED_COUNTS if sensitivity_counts is None else sensitivity_counts
     folds = frozen["folds"]
     if sensitivity_counts is not None:
         eligible = {event: (sum(c.values()), c["winner"]) for event, c in frozen["coverage"].items() if min(c.values()) > 0}
         if counts != eligible:
-            raise ValueError("Sensitivity events must match A2 events with both classes")
+            raise ValueError("Для анализа чувствительности нужны события A2 с обоими классами")
         by_event = {event: [] for event in counts}
         for row in manifest["rows"]:
             if row["retrospective_eligible"] and row["hackathon"] in by_event:
@@ -83,35 +83,35 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
                           "train_sha256": digest_ids(train), "test_sha256": digest_ids(test)})
         for original in frozen["folds"]:
             if not any(f["heldout_event"] == original["heldout_event"] and f["test_ids"] == original["test_ids"] for f in folds):
-                raise ValueError("Expanded folds must preserve the original event holdouts")
+                raise ValueError("Расширенные разбиения должны сохранить исходные удержанные события")
     test_ids = [pid for f in folds for pid in f["test_ids"]]
     cohort = set(test_ids)
     if (len(cohort) != sum(n for n, _ in counts.values()) or len(test_ids) != len(cohort)
             or [f["heldout_event"] for f in folds] != sorted(counts)):
-        raise ValueError("Expected the approved holdouts and exactly one test assignment per project")
+        raise ValueError("Нужны зафиксированные удержанные события и ровно одно тестовое назначение на проект")
     rows = {r["project_id"]: r for r in manifest["rows"] if r["project_id"] in cohort}
     if (len(rows) != len(cohort) or any(r["status"] != "qualified" or not r["retrospective_eligible"]
                                        or r["strict_eligible"] for r in rows.values())):
-        raise ValueError("A frozen project is missing or not retrospectively qualified")
+        raise ValueError("Проект из зафиксированной когорты отсутствует или не прошёл ретроспективный отбор")
     for key in ("repo_id", "sha", "source_tree_sha256"):
         if len({r.get(key) for r in rows.values() if r.get(key)}) != len(cohort):
-            raise ValueError(f"Missing or repeated {key} in frozen cohort")
+            raise ValueError(f"В зафиксированной когорте отсутствует или повторяется {key}")
     full, _ = load_data(source, analytical)
     ids = sorted(cohort)
     frame = full.set_index("project_id").loc[ids].copy()
     if any((frame.at[pid, "hackathon"], frame.at[pid, "outcome"]) != (r["hackathon"], r["outcome"])
            for pid, r in rows.items()):
-        raise ValueError("Label or event disagrees with A2")
+        raise ValueError("Метка или мероприятие расходится с манифестом A2")
     for f in folds:
         event = f["heldout_event"]
         expected = sorted(frame.index[frame.hackathon == event])
         train = sorted(cohort - set(expected))
         if (f["test_ids"] != expected or f["train_ids"] != train or digest_ids(expected) != f["test_sha256"]
                 or digest_ids(train) != f["train_sha256"] or (len(expected), int(frame.loc[expected, "is_winner"].sum())) != counts[event]):
-            raise ValueError(f"Frozen test event or train complement differs: {event}")
+            raise ValueError(f"Тестовое событие или состав обучающей части расходится с протоколом: {event}")
     aggregates = np.array([[rows[pid][key] for key in FEATURES] for pid in ids], dtype=np.float64)
     if not np.isfinite(aggregates).all() or (aggregates < 0).any():
-        raise ValueError("Graph aggregates are missing or invalid")
+        raise ValueError("Графовые агрегаты отсутствуют или содержат недопустимые значения")
     frame.loc[:, list(FEATURES)] = aggregates
     graphs, calls, projections, file_paths = {}, {}, {}, {}
     for pid in ids:
@@ -122,10 +122,10 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
         basic, paths = load_file_graph(object_dir, file_features=True, requalification=review)
         raw = (object_dir / "graph.json").read_bytes()
         if sha256(raw).hexdigest() != row["graph_sha256"]:
-            raise ValueError("A graph changed during projection")
+            raise ValueError("Граф изменился во время построения проекции")
         extra, extra_paths = build_file_graph(json.loads(raw), paths, include_calls=True)
         if paths != extra_paths or basic.num_nodes != extra.num_nodes:
-            raise ValueError("Projection changed the node inventory")
+            raise ValueError("Проекция изменила перечень узлов")
         graphs[pid], calls[pid], file_paths[pid] = basic, extra.edge_index, paths
         projections[pid] = {"node_features": tensor_digest(basic.x), "imports": tensor_digest(basic.edge_index),
                             "imports_calls": tensor_digest(extra.edge_index)}
@@ -136,7 +136,7 @@ def load_inputs(protocol_path: Path, a1: Path, source: Path, analytical: Path, c
 
 
 def code_profile(graph: Data) -> np.ndarray:
-    """Project totals and language proportions, independent of other projects."""
+    """Возвращает суммы счётчиков и доли языков внутри одного проекта."""
     x = graph.x.numpy().astype(np.float64, copy=False)
     n = len(LANGUAGES)
     return np.r_[np.log1p(x.shape[0]), np.log1p(x[:, n:].sum(axis=0)), x[:, :n].mean(axis=0)]

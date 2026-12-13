@@ -1,4 +1,4 @@
-"""A resumed graph must describe the same staged source as its checkpoint."""
+"""При повторном запуске граф должен соответствовать тем же исходникам."""
 import json
 from pathlib import Path
 

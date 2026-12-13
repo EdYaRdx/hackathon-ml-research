@@ -1,4 +1,4 @@
-"""Run the approved three-event exploration without changing the A1/A2 artifacts."""
+"""Сравнение табличных и графовых моделей на трёх хакатонах (Exploratory D)."""
 from __future__ import annotations
 
 import argparse
@@ -83,7 +83,7 @@ def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: 
     def record(method, seed, split, scores):
         frame = train if split == "train" else test
         if len(scores) != len(frame) or not np.isfinite(scores).all() or ((scores < 0) | (scores > 1)).any():
-            raise FloatingPointError(f"Invalid {method} probabilities for {event}/{split}")
+            raise FloatingPointError(f"Некорректные вероятности метода {method}, событие {event}, часть {split}")
         predictions.extend((method, event, seed, split, pid, int(label), float(score))
                            for pid, label, score in zip(frame.index, frame.is_winner, scores, strict=True))
 
@@ -100,7 +100,7 @@ def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: 
         params = 1 if method == "dummy" else model.coef_.size + model.intercept_.size
         iterations = None if method == "dummy" else int(model.n_iter_[0])
         if iterations is not None and iterations >= LR["max_iter"]:
-            raise RuntimeError(f"{method}/{event} reached the fixed LR iteration limit")
+            raise RuntimeError(f"Метод {method} достиг лимита итераций LR на событии {event}")
         fits.append((method, event, "fixed", params, duration, iterations))
         record(method, "fixed", "train", model.predict_proba(x_train)[:, 1])
         record(method, "fixed", "test", model.predict_proba(x_test)[:, 1])
@@ -121,7 +121,7 @@ def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: 
             record(method, tag, "test", predict(model, eval_graphs, config["batch_size"]))
             if method == "gin":
                 record(ABLATION, tag, "test", predict(model, empty_test, config["batch_size"]))
-    print(f"Completed {event}: {len(train)} train, {len(test)} test", flush=True)
+    print(f"{event}: обучение завершено, {len(train)} проектов в обучении, {len(test)} в тесте", flush=True)
 
 
 def main() -> None:
@@ -129,12 +129,12 @@ def main() -> None:
     for key in ("protocol", "a1", "source", "analytical", "cache", "plan"):
         parser.add_argument(f"--{key}", type=Path, required=True)
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--freeze", action="store_true", help="Write the local input lock, no training")
-    action.add_argument("--out", type=Path, help="New output directory for a full run")
+    action.add_argument("--freeze", action="store_true", help="сохранить хеши входов и настройки без обучения")
+    action.add_argument("--out", type=Path, help="новый каталог для результатов обучения")
     args = parser.parse_args()
     local_data = Path(__file__).resolve().parents[1] / "data"
     if any(not path.resolve().is_relative_to(local_data) for path in (args.plan, args.out) if path is not None):
-        parser.error("Use ignored data/ in the graph worktree for the private lock and predictions")
+        parser.error("Для плана и построчных прогнозов укажите путь внутри игнорируемого data/")
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     with threadpool_limits(limits=1):
@@ -143,10 +143,10 @@ def main() -> None:
         if args.freeze:
             args.plan.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.plan, plan)
-            print(f"Frozen {len(inputs.frame)} projects; plan SHA256 {digest(args.plan)}", flush=True)
+            print(f"Зафиксировано {len(inputs.frame)} проектов, SHA-256 плана {digest(args.plan)}", flush=True)
             return
         if read_json(args.plan) != plan:
-            raise ValueError("Training inputs or settings do not match the pre-fit plan")
+            raise ValueError("Входы или настройки обучения расходятся с зафиксированным планом")
         args.out.mkdir(parents=True)
         predictions, fits, losses = [], [], []
         for fold in inputs.folds:

@@ -65,7 +65,7 @@ def get_source_rows(force: bool = False) -> tuple[list[dict], dict]:
 
     # Неполная загрузка не должна заменить локальный кэш.
     if expected_total is None or len(all_rows) != expected_total:
-        raise RuntimeError(f"Incomplete HF response: got {len(all_rows)}, expected {expected_total}")
+        raise RuntimeError(f"Hugging Face вернул {len(all_rows)} строк. Ожидалось {expected_total}")
     with CACHE.open("w", encoding="utf-8", newline="\n") as f:
         for row in all_rows:
             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
@@ -135,7 +135,7 @@ def text_leak_flags(row: dict) -> dict[str, bool]:
 def audit(rows: list[dict]) -> dict:
     """Возвращает сводки качества данных и локальную выборку для проверки меток."""
     if not rows:
-        raise RuntimeError("Dataset is empty")
+        raise RuntimeError("Исходный набор данных пуст")
     # Группировка сохраняет порядок проектов; Counter возвращает 0 для отсутствующего класса.
     event_rows: dict[str, list[dict]] = defaultdict(list)
     for row in rows:

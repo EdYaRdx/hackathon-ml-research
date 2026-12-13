@@ -1,4 +1,4 @@
-# Python bytecode and environments
+# Байткод Python и виртуальные среды
 __pycache__/
 *.py[cod]
 .venv/
@@ -6,23 +6,23 @@ __pycache__/
 venv/
 env/
 
-# Local credentials
+# Локальные учётные данные
 .env
 .env.*
 !.env.example
 
-# Local datasets and caches (never publish upstream project content)
+# Локальные данные, чужие исходники и кэш
 /data/
 .cache/
 cache/
 *.parquet
 *.jsonl
 
-# Editor / OS noise
+# Служебные файлы редактора и системы
 .DS_Store
 Thumbs.db
 
-# Notebook, test and editable-install artifacts
+# Артефакты ноутбуков, тестов и установки пакета
 .ipynb_checkpoints/
 .pytest_cache/
 .coverage
@@ -31,14 +31,14 @@ htmlcov/
 build/
 dist/
 
-# Локальная практика может содержать исходные записи в outputs.
+# Локальная практика может содержать исходные записи в сохранённом выводе.
 /notebooks/00_data_exploration*.ipynb
 
-# Local development guidance and automation configuration
+# Локальные инструкции и настройки автоматизации
 /.omp/
 /AGENTS.md
 
-# Local credentials and tool sessions
+# Локальные ключи и сеансы инструментов
 /.codex/
 /.venv-*/
 *.pem

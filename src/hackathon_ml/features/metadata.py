@@ -1,4 +1,4 @@
-"""Фиксированные численные метаданные для отдельного LOHO-эксперимента."""
+"""Числовые признаки из метаданных проектов и их стандартизация по обучающей выборке."""
 from __future__ import annotations
 
 import numpy as np
@@ -14,10 +14,9 @@ METADATA_FEATURES = CONTINUOUS_METADATA + BINARY_METADATA
 
 
 def metadata_values(frame: pd.DataFrame) -> np.ndarray:
-    """Возвращает девять признаков в фиксированном порядке, без обучения и меток."""
+    """Возвращает девять числовых признаков в порядке METADATA_FEATURES."""
     values = frame.loc[:, list(METADATA_FEATURES)].to_numpy(dtype=float, copy=True)
-    # В текущей аналитической таблице пропусков нет. Не подменяем будущие
-    # неизвестные длины нулями: для них потребуется отдельное train-only решение.
+    # Ноль обозначает измеренную длину или отсутствие материала. Пропуски отклоняются.
     if not np.isfinite(values).all() or (values < 0).any():
         raise ValueError("Метаданные должны быть конечными неотрицательными числами без пропусков")
     if not np.isin(values[:, len(CONTINUOUS_METADATA):], [0, 1]).all():
@@ -30,7 +29,7 @@ def metadata_values(frame: pd.DataFrame) -> np.ndarray:
 def encode_metadata_fold(
     train: pd.DataFrame, test: pd.DataFrame,
 ) -> tuple[np.ndarray, np.ndarray, StandardScaler]:
-    """Обучает scaler только на train и возвращает две матрицы формы (N, 9)."""
+    """Настраивает стандартизацию по train и применяет её к обеим выборкам."""
     scaler = StandardScaler()
     x_train = scaler.fit_transform(metadata_values(train))
     x_test = scaler.transform(metadata_values(test))

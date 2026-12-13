@@ -1,4 +1,4 @@
-"""Small graph classifiers for the structural and no-message-passing controls."""
+"""Сопоставимые графовые классификаторы с передачей сообщений и без неё."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -17,7 +17,7 @@ def _mlp(input_dim: int) -> nn.Sequential:
 
 
 class GraphClassifier(nn.Module):
-    """Two matched node encoders; only the GIN variant reads edge_index."""
+    """Два блока кодируют узлы, а среднее по узлам даёт представление проекта."""
 
     def __init__(self, input_dim: int, *, message_passing: bool = True, tabular_dim: int = 0):
         super().__init__()
@@ -29,6 +29,7 @@ class GraphClassifier(nn.Module):
         self.output = nn.Linear(HIDDEN_DIM + tabular_dim, 1)
 
     def forward(self, graph: Data) -> Tensor:
+        """Возвращает один логит на граф из Data или Batch."""
         x = graph.x
         if self.message_passing:
             x = self.first(x, graph.edge_index).relu()
@@ -36,21 +37,28 @@ class GraphClassifier(nn.Module):
         else:
             x = self.first(x).relu()
             x = self.second(x).relu()
+        # В Batch задана принадлежность узлов графам. Отдельный Data содержит один граф.
         batch = getattr(graph, "batch", None)
         pooled = global_mean_pool(x, batch, size=1 if batch is None else graph.num_graphs)
         if self.tabular_dim:
             tabular = getattr(graph, "tabular", None)
             if tabular is None or tabular.shape != (pooled.size(0), self.tabular_dim):
-                raise ValueError("Expected one row of tabular features per graph")
+                raise ValueError("Для каждого графа нужна одна строка табличных признаков заданной ширины")
             pooled = torch.cat((pooled, tabular), dim=-1)
         return self.output(pooled).squeeze(-1)
 
 
-def fit_graph_model(model: GraphClassifier, train_batches: Iterable[Data], *, epochs: int, lr: float,
-                    device: torch.device | str) -> list[float]:
-    """Fit on explicitly supplied training batches only; return per-graph mean train BCE by epoch."""
+def fit_graph_model(
+    model: GraphClassifier,
+    train_batches: Iterable[Data],
+    *,
+    epochs: int,
+    lr: float,
+    device: torch.device | str,
+) -> list[float]:
+    """Обучает сеть на переданных пакетах и возвращает среднюю потерю на проект по эпохам."""
     if epochs < 1:
-        raise ValueError("epochs must be positive")
+        raise ValueError("Число эпох должно быть положительным")
     if epochs > 1 and isinstance(train_batches, Iterator):
         raise TypeError("Multiple epochs require re-iterable training batches")
     model.to(device).train()
@@ -67,12 +75,13 @@ def fit_graph_model(model: GraphClassifier, train_batches: Iterable[Data], *, ep
             loss = loss_fn(logits, labels)
             value = loss.item()
             if not math.isfinite(value):
-                raise FloatingPointError("Non-finite graph training loss")
+                raise FloatingPointError("Функция потерь при обучении графовой модели приняла неконечное значение")
             loss.backward()
             optimizer.step()
+            # Учитываем размер пакета, чтобы каждый проект имел одинаковый вес.
             samples += labels.numel()
             total += value * labels.numel()
         if not samples:
-            raise ValueError("Training batches must provide graphs in every epoch")
+            raise ValueError("В каждой эпохе нужен хотя бы один обучающий граф")
         curve.append(total / samples)
     return curve

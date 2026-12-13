@@ -1,4 +1,4 @@
-"""One fixed D2 iteration: feature ablation and seven-event corpus sensitivity."""
+"""Абляция групп признаков, символьная проекция и анализ чувствительности D2."""
 from __future__ import annotations
 
 import argparse
@@ -53,7 +53,7 @@ def run_ablation(inputs, out):
         for name, (x_train, x_test) in ablation_blocks(inputs, train, test).items():
             model = LogisticRegression(**LR).fit(x_train, train.is_winner)
             if model.n_iter_[0] >= LR["max_iter"]:
-                raise RuntimeError(f"LR failed to converge: {name}, {fold['heldout_event']}")
+                raise RuntimeError(f"Логистическая регрессия не сошлась: {name}, {fold['heldout_event']}")
             iterations.append((name, fold["heldout_event"], int(model.n_iter_[0]), x_train.shape[1]))
             for split, frame, x in (("train", train, x_train), ("test", test, x_test)):
                 scores = model.predict_proba(x)[:, 1]
@@ -87,7 +87,7 @@ def save(frame, path):
 
 
 def ranking_ap(y, p):
-    """Independent AP from grouped ranks, not sklearn or its curve helpers."""
+    """Независимо вычисляет AP, объединяя проекты с одинаковой оценкой."""
     order = np.argsort(-p, kind="stable")
     ranked = p[order]
     ends = np.flatnonzero(np.r_[ranked[1:] != ranked[:-1], True])
@@ -96,18 +96,18 @@ def ranking_ap(y, p):
 
 
 def verify(inputs, raw, out, *, ablation):
-    # Reconstruct AP in each split, including train. Check every model/seed against the manifest-derived fold.
+    # Каждую пару «модель, seed» сверяем с манифестом, затем пересчитываем AP в обеих частях.
     if ablation and set(raw.model) != set(ABLATIONS):
-        raise ValueError("Missing ablation method")
+        raise ValueError("Отсутствует результат одного из вариантов абляции")
     if raw.duplicated(["model", "event", "seed", "split", "project_id"]).any():
-        raise ValueError("Repeated project prediction")
+        raise ValueError("Обнаружен повторный прогноз для проекта")
     scores = raw.groupby(KEY, as_index=False).score.mean()
     folds = {f["heldout_event"]: f for f in inputs.folds}
     for (model, seed, event, split), rows in raw.groupby(["model", "seed", "event", "split"]):
         ordered = rows.sort_values("project_id")
         ids = folds[event][f"{split}_ids"]
         if list(ordered.project_id) != ids or not np.array_equal(ordered.label, inputs.frame.loc[ids, "is_winner"]):
-            raise ValueError(f"Cohort mismatch: {model}/{seed}/{event}/{split}")
+            raise ValueError(f"Состав проектов расходится с протоколом: {model}/{seed}/{event}/{split}")
     table = pd.read_csv(out / "fold_metrics.csv").set_index(SPLIT_KEY)
     errors = []
     calculated = {}
@@ -118,17 +118,17 @@ def verify(inputs, raw, out, *, ablation):
     summary = pd.read_csv(out / "summary.csv").set_index("model")
     for (model, split), values in calculated.items():
         if len(values) != len(folds):
-            raise ValueError(f"Missing event for {model}/{split}")
+            raise ValueError(f"Нет метрики одного из событий: {model}/{split}")
         errors.append(abs(np.mean(values) - summary.at[model, f"macro_{split}_ap"]))
     if max(errors) > 1e-14:
-        raise ValueError(f"Independent AP disagrees by {max(errors)}")
+        raise ValueError(f"Расхождение при независимом пересчёте AP: {max(errors)}")
     result = {"fold_and_macro_ap_values": len(errors), "max_abs_ap_delta": max(errors), "score_rows": len(raw)}
     if ablation:
         frozen_d = pd.read_csv(ROOT / "results/graph_exploratory/fold_metrics.csv")
         original = frozen_d[frozen_d.model == "lr_code_profile"].set_index(["event", "split"]).average_precision
         delta = (table.loc["profile"].average_precision - original).abs().max()
         if delta > 1e-14:
-            raise ValueError("Full code profile must reproduce the frozen D arm")
+            raise ValueError("Полный профиль кода должен воспроизвести результат того же варианта Exploratory D")
         result["max_abs_full_profile_delta_vs_d"] = float(delta)
     write_json(out / "verification.json", result)
     return result
@@ -144,7 +144,7 @@ def main():
     mode.add_argument("--out", type=Path)
     args = parser.parse_args()
     if any(not p.resolve().is_relative_to(ROOT / "data") for p in (args.plan, args.out) if p is not None):
-        parser.error("The plan and predictions must stay under ignored data/")
+        parser.error("План и построчные прогнозы должны оставаться внутри игнорируемого data/")
     ablation = args.series == "ablation"
     config = read_json(args.protocol)["graph_training"]
     torch.set_num_threads(1)
@@ -165,10 +165,10 @@ def main():
         if args.freeze:
             args.plan.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.plan, plan)
-            print(f"Frozen {args.series}: {len(inputs.frame)} projects, {len(inputs.folds)} events | {digest(args.plan)}", flush=True)
+            print(f"Серия {args.series} зафиксирована: {len(inputs.frame)} проектов, {len(inputs.folds)} событий. SHA-256: {digest(args.plan)}", flush=True)
             return
         if read_json(args.plan) != plan:
-            raise ValueError("D2 input or configuration changed after pre-fit freeze")
+            raise ValueError("Входы или настройки D2 изменились после фиксации плана")
         args.out.mkdir(parents=True)
         raw = run_ablation(inputs, args.out) if ablation else run_neural_series(inputs, config, args.out, symbols)
         print(verify(inputs, raw, args.out, ablation=ablation), flush=True)

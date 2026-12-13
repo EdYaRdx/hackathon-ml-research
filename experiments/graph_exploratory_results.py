@@ -1,4 +1,4 @@
-"""Private predictions and publishable aggregates for the three-event exploration."""
+"""Построчные прогнозы и агрегированные метрики Exploratory D."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -32,9 +32,9 @@ def learning_plot(losses: pd.DataFrame, path: Path) -> None:
                 stats = by_model.groupby("epoch").train_bce.agg(["mean", "min", "max"])
                 line, = ax.plot(stats.index, stats["mean"], label=method)
                 ax.fill_between(stats.index, stats["min"], stats["max"], color=line.get_color(), alpha=.12)
-            ax.set(title=event, xlabel="Epoch")
+            ax.set(title=event, xlabel="Эпоха")
             ax.grid(alpha=.21)
-        axes[0].set_ylabel("Train BCE per project")
+        axes[0].set_ylabel("Средняя BCE по обучающим проектам")
         handles, labels = axes[0].get_legend_handles_labels()
         fig.legend(handles, labels, loc="lower center", bbox_to_anchor=(.5, .01), ncol=len(labels), frameon=False)
         fig.tight_layout(rect=(0, .13, 1, 1))
@@ -44,12 +44,12 @@ def learning_plot(losses: pd.DataFrame, path: Path) -> None:
 
 def write_results(out: Path, raw: pd.DataFrame, fits: pd.DataFrame, losses: pd.DataFrame, threshold: float) -> None:
     if raw.duplicated(["model", "event", "seed", "split", "project_id"]).any():
-        raise ValueError("Duplicate predictions")
+        raise ValueError("Найдены повторные прогнозы для одного проекта")
     expected = raw.loc[raw.model == "dummy", ["event", "split", "project_id", "label"]]
     for (model, seed), sub in raw.groupby(["model", "seed"]):
         ref = expected[expected.split.isin(sub.split.unique())]
         if set(sub[ref.columns].itertuples(index=False, name=None)) != set(ref.itertuples(index=False, name=None)):
-            raise ValueError(f"Cohort mismatch for {model}/{seed}")
+            raise ValueError(f"Выборка для модели {model} и seed {seed} расходится с контрольной")
     scored = raw.groupby(KEY, as_index=False, sort=True).score.mean()
     folds = fold_metrics(scored, SPLIT_KEY, threshold)
     per_seed = fold_metrics(raw, ["model", "seed", "event", "split"], threshold)

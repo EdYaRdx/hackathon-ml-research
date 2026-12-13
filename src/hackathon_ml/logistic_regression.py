@@ -1,4 +1,4 @@
-"""Бинарная логистическая регрессия с полнопакетным градиентным спуском."""
+"""Бинарная логистическая регрессия с пакетным градиентным спуском."""
 from __future__ import annotations
 
 from numbers import Integral, Real
@@ -6,7 +6,7 @@ import numpy as np
 
 
 def linear_score(X: np.ndarray, weights: np.ndarray, bias: float) -> np.ndarray:
-    """Принимает X (N, D), weights (D,), bias; возвращает линейные оценки (N,)."""
+    """Вычисляет X @ weights + bias и возвращает N логитов."""
     X, weights = np.asarray(X, dtype=float), np.asarray(weights, dtype=float)
     if X.ndim != 2 or weights.ndim != 1 or X.shape[1] != len(weights) or np.ndim(bias) != 0:
         raise ValueError("Нужны X (N, D), weights (D,) и скалярный bias")
@@ -14,11 +14,11 @@ def linear_score(X: np.ndarray, weights: np.ndarray, bias: float) -> np.ndarray:
 
 
 def sigmoid(logits: np.ndarray) -> np.ndarray:
-    """Возвращает вероятности той же формы, устойчиво в том числе при logits ±1000."""
+    """Преобразует логиты в вероятности, сохраняя форму входного массива."""
     logits = np.asarray(logits, dtype=float)
     probabilities = np.empty_like(logits)
     positive = logits >= 0
-    # В каждой ветке аргумент exp неположителен: переполнения экспоненты нет.
+    # Аргумент exp в обеих ветвях неположителен, поэтому экспонента не переполняется.
     probabilities[positive] = 1 / (1 + np.exp(-logits[positive]))
     exp_logits = np.exp(logits[~positive])
     probabilities[~positive] = exp_logits / (1 + exp_logits)
@@ -26,7 +26,7 @@ def sigmoid(logits: np.ndarray) -> np.ndarray:
 
 
 def binary_cross_entropy(y: np.ndarray, logits: np.ndarray) -> float:
-    """Возвращает среднюю BCE из меток 0/1 и logits формы (N,), без регуляризации."""
+    """Вычисляет среднюю бинарную кросс-энтропию по меткам 0/1 и логитам формы (N,)."""
     y = np.asarray(y, dtype=float)
     logits = np.asarray(logits, dtype=float)
     if y.ndim != 1 or logits.shape != y.shape or y.size == 0:
@@ -36,22 +36,27 @@ def binary_cross_entropy(y: np.ndarray, logits: np.ndarray) -> float:
 
 
 def loss_and_gradients(
-    X: np.ndarray, y: np.ndarray, weights: np.ndarray, bias: float, l2: float = 0.0,) -> tuple[float, np.ndarray, float]:
-    """Возвращает loss, градиент весов (D,) и градиент смещения."""
+    X: np.ndarray,
+    y: np.ndarray,
+    weights: np.ndarray,
+    bias: float,
+    l2: float = 0.0,
+) -> tuple[float, np.ndarray, float]:
+    """Возвращает значение функции потерь с L2, градиент весов и производную по смещению."""
     X = np.asarray(X, dtype=float)
     y = np.asarray(y, dtype=float)
     weights = np.asarray(weights, dtype=float)
     logits = linear_score(X, weights, bias)
     loss = binary_cross_entropy(y, logits) + l2 / 2 * np.dot(weights, weights)
     residual = sigmoid(logits) - y
-    # Усреднение относится ко всем объектам; bias в L2 не входит.
+    # p − y — производная потерь по логитам. L2 добавляется только к градиенту весов.
     gradient = X.T @ residual / len(y) + l2 * weights
     bias_gradient = float(np.mean(residual))
     return float(loss), gradient, bias_gradient
 
 
 def _feature_matrix(X: np.ndarray) -> np.ndarray:
-    """Проверяет входную матрицу один раз перед fit или predict_proba."""
+    """Преобразует признаки в непустую матрицу конечных чисел."""
     try:
         X = np.asarray(X, dtype=float)
     except (TypeError, ValueError) as error:
@@ -62,7 +67,7 @@ def _feature_matrix(X: np.ndarray) -> np.ndarray:
 
 
 class NumpyLogisticRegression:
-    """Бинарный классификатор с фиксированным шагом Batch Gradient Descent."""
+    """Бинарный классификатор с фиксированным шагом пакетного градиентного спуска."""
 
     coef_: np.ndarray       # (1, D), как у бинарной LogisticRegression sklearn.
     intercept_: np.ndarray  # (1,).
@@ -76,14 +81,14 @@ class NumpyLogisticRegression:
         self, learning_rate: float = 0.1, max_iter: int = 1000,
         l2: float = 0.0, tol: float = 1e-8,
     ) -> None:
-        """Задаёт шаг, предел итераций, L2 и абсолютный допуск изменения loss."""
+        """Задаёт шаг, предел итераций, силу L2 и допуск изменения функции потерь."""
         self.learning_rate = learning_rate
         self.max_iter = max_iter
         self.l2 = l2
         self.tol = tol
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> NumpyLogisticRegression:
-        """Обучается с нулевой инициализацией на X (N, D), y (N,) и возвращает self."""
+        """Обучает модель на матрице X и векторе бинарных меток y, возвращает self."""
         for name, value in [("learning_rate", self.learning_rate), ("l2", self.l2), ("tol", self.tol)]:
             if (not isinstance(value, Real) or isinstance(value, (bool, np.bool_))
                     or not np.isfinite(value) or value < 0):
@@ -103,7 +108,7 @@ class NumpyLogisticRegression:
         if np.unique(y).size != 2:
             raise ValueError("Для обучения нужны оба класса: 0 и 1")
 
-        # Каждый fit начинает заново. История включает loss до первого обновления.
+        # Каждый fit начинает с нулевых весов. История включает начальное значение потерь.
         weights, bias = np.zeros(X.shape[1]), 0.0
         with np.errstate(over="ignore", invalid="ignore"):
             loss, gradient, bias_gradient = loss_and_gradients(X, y, weights, bias, self.l2)
@@ -111,7 +116,7 @@ class NumpyLogisticRegression:
             raise ValueError("Начальные loss или градиенты не конечны; проверьте масштаб X")
         history = [loss]
         stop_reason = "max_iter"
-        # Один шаг требует O(N*D) операций по плотной X; история растёт на одно число.
+        # Один шаг требует O(ND) операций для N объектов и D признаков.
         for iteration in range(1, self.max_iter + 1):
             with np.errstate(over="ignore", invalid="ignore"):
                 weights -= self.learning_rate * gradient
@@ -120,7 +125,7 @@ class NumpyLogisticRegression:
             if not np.isfinite(new_loss) or not np.isfinite(gradient).all() or not np.isfinite(bias_gradient):
                 raise ValueError("Обучение стало численно неустойчивым; проверьте масштаб X и learning_rate")
             history.append(new_loss)
-            # Это критерий изменения objective, а не доказательство достижения минимума.
+            # Малое изменение потерь может означать медленный ход оптимизации.
             if abs(new_loss - loss) <= self.tol:
                 stop_reason = "loss_change"
                 break

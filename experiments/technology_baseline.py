@@ -190,7 +190,7 @@ def fit_one_fold(data: pd.DataFrame, heldout_event: str, coefficient_rows: list[
 
     # Защита от случайного сравнения моделей на разных тестовых строках.
     if len(predictions_by_model) != 2 or any(len(pair[0]) != len(test) for pair in predictions_by_model.values()):
-        raise RuntimeError("Models were not evaluated on the same held-out rows")
+        raise RuntimeError("Модели оценены на разных тестовых проектах")
     return fold_results
 
 
@@ -220,7 +220,7 @@ def main() -> int:
 
     events = sorted(data["hackathon"].astype(str).unique())
     if len(events) != 8:
-        raise RuntimeError(f"Expected 8 labeled hackathons; got {len(events)}")
+        raise RuntimeError(f"Ожидалось восемь размеченных хакатонов, получено {len(events)}")
     coefficient_rows: list[dict] = []
     error_rows: list[dict] = []
     prediction_rows: list[dict] = []
@@ -231,7 +231,7 @@ def main() -> int:
 
     results = pd.DataFrame(result_rows)
     if len(results) != 16:
-        raise RuntimeError(f"Expected 16 (8 events × 2 models) result rows; got {len(results)}")
+        raise RuntimeError(f"Ожидалось 16 строк результатов для восьми событий и двух моделей, получено {len(results)}")
     predictions = pd.DataFrame(prediction_rows)
     prediction_counts = predictions.groupby("project_id")["model"].nunique()
     expected_models = {"dummy_prior", "logistic_regression"}
@@ -240,7 +240,7 @@ def main() -> int:
             or not prediction_counts.eq(2).all()
             or set(predictions["model"]) != expected_models
             or predictions.duplicated(["project_id", "model"]).any()):
-        raise RuntimeError("Expected one out-of-fold prediction per project and model")
+        raise RuntimeError("Для каждой пары «проект, модель» нужен ровно один тестовый прогноз")
     errors = pd.DataFrame(error_rows, columns=[
         "project_id", "heldout_hackathon", "model", "error_type", "actual_is_winner",
         "predicted_is_winner", "p_winner", "technology_count", "unseen_technology_tags",

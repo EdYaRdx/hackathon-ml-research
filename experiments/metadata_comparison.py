@@ -24,14 +24,14 @@ from hackathon_ml.features.technology import encode_technology_fold
 from hackathon_ml.logistic_regression import NumpyLogisticRegression, loss_and_gradients
 
 ROOT = Path(__file__).resolve().parents[1]
-# Настройки sklearn совпадают с прежним сравнением оптимизаторов, не с историческим tol=1e-4.
+# Используется допуск L-BFGS из сравнения оптимизаторов.
 C, SKLEARN_MAX_ITER, SKLEARN_TOL = 1.0, 1000, 1e-8
-# Дополнительная проверка, без подбора по test: консервативный постоянный шаг.
+# Шаг NumPy зафиксирован до оценки на тесте.
 NUMPY_LEARNING_RATE, NUMPY_MAX_ITER, NUMPY_TOL = 0.1, 5000, 1e-8
 
 
 def run_comparison(output_dir: Path, numpy_check: bool = False) -> pd.DataFrame:
-    """Сохраняет агрегаты; состав девяти метаданных фиксирован до test-оценки."""
+    """Сравнивает заранее заданные представления и сохраняет агрегированные метрики."""
     data, _ = load_data(ROOT / f"data/raw/devpost-hacks-{REVISION}.jsonl",
                         ROOT / "data/processed/analytical_projects.csv")
     results, histories, correlations, scaling, probability_differences = [], [], [], [], []
@@ -42,7 +42,7 @@ def run_comparison(output_dir: Path, numpy_check: bool = False) -> pd.DataFrame:
             x_train_meta, x_test_meta, scaler = encode_metadata_fold(train, test)
             y_train, y_test = train.is_winner.to_numpy(), test.is_winner.to_numpy()
             l2 = 1 / (C * len(train))
-            # Диагностика только по train; корреляции не меняют состав признаков.
+            # Корреляции описывают обучающие данные. Набор признаков задан заранее.
             corr = np.corrcoef(x_train_meta, rowvar=False)
             matrix_rank = int(np.linalg.matrix_rank(x_train_meta))
             for i, first in enumerate(METADATA_FEATURES):
@@ -66,8 +66,8 @@ def run_comparison(output_dir: Path, numpy_check: bool = False) -> pd.DataFrame:
                 jobs.append(("technology_metadata", "numpy_gd"))
             for feature_set, model_name in jobs:
                 x_train, x_test = matrices[feature_set]
-                # Для J: L <= ||[X,1]||_F²/(4N) + lambda. Шаг 0.1 проверяется
-                # по этой train-only верхней границе, а не по test-метрикам.
+                # Верхняя граница L для J равна ||[X,1]||_F²/(4N) + lambda.
+                # Она оценивается по обучающей выборке и используется для проверки шага.
                 smoothness_bound = (np.square(x_train).sum() / len(train) + 1) / 4 + l2
                 own = model_name == "numpy_gd"
                 if own and NUMPY_LEARNING_RATE * smoothness_bound > 1:
@@ -145,7 +145,7 @@ def run_comparison(output_dir: Path, numpy_check: bool = False) -> pd.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results/metadata_comparison")
-    parser.add_argument("--numpy-check", action="store_true", help="дополнительно 8 fit NumPy, максимум 5000 шагов")
+    parser.add_argument("--numpy-check", action="store_true", help="дополнительно восемь обучений NumPy с пределом в 5000 шагов")
     args = parser.parse_args()
     print(run_comparison(args.output_dir.resolve(), args.numpy_check).to_string(index=False), flush=True)
 

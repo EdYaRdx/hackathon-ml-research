@@ -1,19 +1,18 @@
-# Data Quality Enrichment + EDA: Hackathon ML Research
+# Подготовка данных и разведочный анализ
 
 **Дата:** 2026-11-10T16:59:51+00:00<br>
-**Источник:** [twangodev/devpost-hacks](https://huggingface.co/datasets/twangodev/devpost-hacks), pinned revision `3cb29f15841c7b61fd78a20ff12127e0846dc227`.<br>
-**Unit:** один Devpost project; исходные строки не изменялись. HackTech 2026 исключён из target, потому что источник сообщает, что результатов ещё не было при сборе.
+**Источник:** [twangodev/devpost-hacks](https://huggingface.co/datasets/twangodev/devpost-hacks), ревизия `3cb29f15841c7b61fd78a20ff12127e0846dc227`.<br>
+**Объект наблюдения.** Один проект Devpost. Исходные строки сохранены. Проекты HackTech 2026 исключены из размеченной выборки, поскольку на момент сбора их исходы были неизвестны.
 
 ## Ключевые числа
 
-- В pinned cache: **2222** строк; аналитическая таблица с known outcomes: **2161** проектов = **363 winners + 1798 non-winners**; **61** withheld/unknown строк, в том числе 61 HackTech 2026.
-- README: raw `readmes` record присутствует у **1358** строк; usable embedded README (repo identifier и непустой content в одной записи) — у **1354**. **[CONFIRMED]** Четыре raw records не проходят этот usability filter; breakdown: no non-empty content: 4. **[INFERRED]** Совпадение 1 358 raw records с числом dataset card правдоподобно объясняет 1 358 против 1 354; точное правило card **[UNKNOWN]**.
-- В known-outcome таблице: GitHub URL в `other_links` **1719/2161 (79.5%)**; непустой README **1309/2161 (60.6%)**; video URL **1684/2161 (77.9%)**; все три одновременно **1060/2161 (49.1%)**.
-- Подвыборка GitHub URL + непустое README: **1309** projects (**257 winner / 1052 non-winner**; winner share 19.6%). Это кандидаты на дальнейший analysis subset, но доступность GitHub и пред-event timing не доказываются наличием ссылки/README.
+- 2 222 исходные строки, из них 2 161 с известным исходом. В аналитической таблице 363 победителя и 1 798 остальных проектов. Исключена 61 строка HackTech 2026.
+- Среди проектов с известным исходом ссылка GitHub есть у 1 719 (79,5%), непустой README — у 1 309 (60,6%), видео — у 1 684 (77,9%). Все три материала есть у 1 060 проектов (49,1%).
+- Ссылка GitHub и непустой README есть у 1 309 проектов, из них 257 победителей (19,6%) и 1 052 остальных. Эти поля описывают сохранённый снимок.
 
-## README discrepancy
+## Правило подсчёта README
 
-**[CONFIRMED]** В pinned cache 1 358 строк имеют непустой `readmes` list, а 1 354 — хотя бы одну запись одновременно с repo identifier и непустым README content; разница — 4. Невалидные records распределены так: no non-empty content: 4. **[INFERRED]** Dataset card, вероятно, считает raw records, но его точное правило **[UNKNOWN]**; исходные данные не менялись.
+В 1 358 исходных строках список `readmes` непуст. У 1 354 из них есть хотя бы одна запись с идентификатором репозитория и непустым текстом. В четырёх остальных строках текст отсутствует. Число 1 358 в карточке набора согласуется с подсчётом непустых списков, но точное правило карточки не указано.
 
 ## Результаты по событиям
 
@@ -34,7 +33,7 @@
 
 ![Доли winners по событиям](../results/eda/eda_event_winner_share.svg)
 
-## Technologies и текстовая длина
+## Технологии и длина текстов
 
 Технологии нормализованы через `strip().casefold()` и считаются не более одного раза на проект. Распространённость — доля проектов в каждом классе, не доля среди всех тегов.
 
@@ -59,7 +58,7 @@
 
 ![Длины описаний и tagline](../results/eda/eda_text_lengths.svg)
 
-## GitHub, README, video и limited link check
+## Наличие материалов и выборочная проверка ссылок
 
 Presence в snapshot отличается от текущей HTTP-доступности. В known subset: GitHub URL 1719; непустой README 1309; video URL 1684. Таблица ниже показывает пересечение всех восьми комбинаций.
 
@@ -86,7 +85,7 @@ Limited check: детерминированно выбрано **16** projects (
 
 `403` — доступ запрещён; `405` — HEAD не поддержан; `429` — rate-limited; ошибки сети/timeout — ресурс не классифицирован. Никакие из этих ответов не меняют snapshot presence. HEAD `2xx` говорит только, что URL отвечал на момент проверки, а не что repo содержимое качественно/доступно для структурного парсинга. UNKNOWN statuses не трактуются как dead URLs.
 
-## Потенциальные признаки и leakage
+## Потенциальные признаки и риск утечки
 
 Лексический screening title/tagline/description выявил award/winner-подобные слова у **102/2161** проектов, а embedded README — у **72/2161**. Это индикаторы ручного контроля, не label verification и не доказательство утечки. `results` и `is_winner` — target/source of label, не X.
 
@@ -102,11 +101,11 @@ Limited check: детерминированно выбрано **16** projects (
 
 Полный feature inventory с dtype/missing/leakage/disposition — `../results/eda/eda_feature_inventory.csv`. По структуре dataset нет явного timestamp на поля проекта, поэтому из этой выгрузки нельзя доказать доступность feature до окончания хакатона. Любой baseline здесь должен быть помечен как retrospective association/prediction-on-snapshot, если не будет найден point-in-time snapshot.
 
-## Структурная подвыборка и решение
+## Материалы для анализа репозиториев
 
-GitHub URL + непустой embedded README дает **1309** known projects: 257 winners и 1052 non-winners, по событиям распределено следующим образом (таблица `../results/eda/eda_github_readme_by_event.csv`). Объём выглядит достаточным для следующего **feature-extraction pilot** без массовой загрузки репозиториев, но частичный README coverage может быть selection-biased. Перед сравнениями A vs A+B нужно сравнивать A на том же subset, зафиксировать критерии отбора и проверить local/pinned README usability. `available README` не подтверждает, что связанный GitHub repository всё ещё публичен.
+У 1 309 проектов сохранены GitHub-ссылка и читаемый README. Распределение по событиям и исходам позволяет оценить отбор этой подвыборки. Ссылка сама по себе не подтверждает доступность репозитория, а сохранённый README не подтверждает дату публикации. [Распределение по событиям](../results/eda/eda_github_readme_by_event.csv) · [Отдельный графовый корпус](graph_corpus.md)
 
-## Ограничения и неизвестное
+## Ограничения
 
 - Независимая outcome spot-check остаётся неподтверждённой: предыдущая ограниченная проверка Devpost получила HTTP 403.
 - HTTP check в данном этапе ограничен 21 URLs; он не оценивает общую долю доступных repos/videos.
@@ -116,10 +115,10 @@ GitHub URL + непустой embedded README дает **1309** known projects: 
 
 ## Воспроизведение
 
-Python 3.10+; стандартная библиотека, без установки зависимостей.
+Сценарий использует стандартную библиотеку и модули проекта. Установите пакет из корня репозитория (`uv pip install --python .venv/Scripts/python.exe -e .`). В проекте проверен Python 3.12.
 
 ```bash
 python scripts/data_quality_eda.py
 ```
 
-Скрипт использует existing pinned cache из `../data/raw/`, пишет row-level table без описаний/URLs в ignored `../data/processed/`, агрегаты и SVG-графики в `../results/eda/`. External link checks ограничены 16 projects/максимум 32 URL; результаты сохраняются в ignored `../data/raw/`. `--refresh-link-checks` повторяет ограниченную проверку. `--skip-link-checks` не отправляет запросы: использует individual cache, а если его нет — существующую агрегированную сводку; индивидуальные данные не восстанавливаются.
+Скрипт читает локальный JSONL закреплённой ревизии из `data/raw/`. Таблица проектов без описаний и URL сохраняется в игнорируемом `data/processed/`, агрегаты и SVG — в `results/eda/`. Текущий сценарий подписывает новые графики по-русски. Опубликованные графики сохраняют оформление исходного запуска. Выборочная проверка ограничена 16 проектами и 32 URL. Ответы кэшируются в `data/raw/`. `--refresh-link-checks` повторяет ограниченную проверку. `--skip-link-checks` не отправляет запросы: использует individual cache, а если его нет — существующую агрегированную сводку; индивидуальные данные не восстанавливаются.

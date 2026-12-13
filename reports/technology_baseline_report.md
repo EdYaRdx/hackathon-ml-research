@@ -1,19 +1,19 @@
-# Технологический metadata baseline: retrospective LOHO
+# Технологический baseline на восьми хакатонах
 
 **Дата:** 2026-11-10T16:49:30+00:00<br>
-**Источник:** `twangodev/devpost-hacks`, pinned revision `3cb29f15841c7b61fd78a20ff12127e0846dc227`; использован уже загруженный cache и подготовленная таблица из 2 161 проекта.<br>
-**Статус:** ретроспективный эксперимент на сохранённом snapshot. Это не проверенная модель прогноза до судейства.
+**Источник:** `twangodev/devpost-hacks`, ревизия `3cb29f15841c7b61fd78a20ff12127e0846dc227`; использован уже загруженный cache и подготовленная таблица из 2 161 проекта.<br>
+Эксперимент сравнивает модели на ретроспективном снимке. Доступность признаков до объявления результатов не подтверждена.
 
-## Кратко о данных и признаках
+## Данные и признаки
 
 - **2 161** проектов: 363 winners и 1 798 non-winners, 8 событий. HackTech 2026 не включён: результаты были неизвестны при сборе.
 - `y` — бинарная метка: winner=1, non-winner=0. `X` содержит бинарные indicators по technology tags и число оставшихся тегов. `project_id`, `hackathon`, `results`, описания и любые target-derived поля не передаются в модели.
 - Обработка тегов минимальна: строки `strip().casefold()`, дубликаты внутри проекта удалены; пустые, нестроковые и punctuation-only значения отброшены. Outcome-похожие значения проверяются и исключаются из indicators и count.
 - **3151** уникальных обычных technology tags; среднее 8.20, медиана 7; проектов без пригодных тегов: 1. Нестроковых записей отброшено: 0; punctuation-only entries: 1.
 
-Top tags (доля отдельно не равна качеству проекта):
+Наиболее частые теги и их встречаемость в обоих классах.
 
-| Tag | Projects | Winners | Non-winners |
+| Тег | Проекты | Победители | Остальные |
 |---|---:|---:|---:|
 | `python` | 1188 | 216 | 972 |
 | `react` | 772 | 131 | 641 |
@@ -26,27 +26,27 @@ Top tags (доля отдельно не равна качеству проек�
 | `next.js` | 288 | 59 | 229 |
 | `claude` | 285 | 42 | 243 |
 
-Outcome-похожие значения в `built_with`:
+Поиск тегов с упоминанием результата в `built_with`:
 
-| Tag | Projects | Winners | Non-winners |
+| Тег | Проекты | Победители | Остальные |
 |---|---:|---:|---:|
 | Нет совпадений | 0 | 0 | 0 |
 
 **Важная оговорка:** это лексический фильтр по очевидным словам (`winner`, `award`, `prize`, `finalist`, места, champion/victory); он снижает прямую утечку, но не доказывает, что остальные tags доступны до окончания события или не кодируют результат косвенно.
 
-## Дизайн
+## Протокол Leave-One-Hackathon-Out
 
-Использован leave-one-hackathon-out: на каждом из 8 проходов один hackathon целиком является test, остальные 7 — train. `hackathon` задаёт только группы и не входит в `X`.
+В Leave-One-Hackathon-Out (LOHO) каждый из восьми хакатонов по очереди используется для теста целиком, остальные семь — для обучения. `hackathon` задаёт только группы и не входит в `X`.
 
-На каждом fold заново, только на train:
+Преобразования и модели строятся заново только по train.
 
-1. `MultiLabelBinarizer` строит словарь технологий и бинарные columns. Неизвестные test tags игнорируются, а их число отражено в результатах.
+1. `MultiLabelBinarizer` строит словарь технологий и бинарные столбцы. Неизвестные теги тестовых проектов не создают столбцов. Диагностика сохраняет их число.
 2. `StandardScaler` обучается на train count и применяется к test. Индикаторы остаются 0/1.
 3. `DummyClassifier(strategy="prior")` и `LogisticRegression` обучаются на одной и той же матрице. Для LogisticRegression фиксированы sklearn defaults, `max_iter=1000`, `random_state=0`; гиперпараметры не подбирались.
 
-Threshold — фиксированный 0.5 (без подстройки по test). `fit(X_train, y_train)` оценивает параметры только на train; `predict` возвращает бинарный класс, а `predict_proba` — оценку вероятности для positive-класса. Она нужна для `average_precision` и не гарантированно калибрована. Dummy prior предсказывает train prior; при малой доле winners его class prediction — non-winner для всех объектов.
+Порог 0,5 фиксирован до теста. `fit(X_train, y_train)` оценивает параметры только на train; `predict` возвращает бинарный класс, а `predict_proba` — оценку вероятности победы для расчёта `average_precision`. Калибровка отдельно не измерялась. Dummy сохраняет долю победителей в train. Эта доля ниже 0,5 во всех фолдах, поэтому при заданном пороге все ответы отрицательные.
 
-### Учебные понятия
+### Представление данных и интерпретация
 
 - `X` — строки проектов × столбцы признаков; `y` — winner=1 / non-winner=0. ID и event slug не входят в `X`.
 - Каждый technology indicator равен 1, если tag есть в проекте, иначе 0. `technology_count` — число оставшихся уникальных tags.
@@ -55,7 +55,7 @@ Threshold — фиксированный 0.5 (без подстройки по t
 - Precision — доля верных winners среди предсказанных winners; recall — доля найденных winners среди всех winners; F1 объединяет precision и recall. Average precision оценивает ранжирование по вероятностям, winner share — базовая доля положительного класса в test.
 - Logistic coefficient — изменение log-odds при изменении признака при прочих фиксированных; это не причинный эффект. В этой задаче count является суммой бинарных indicators в train и потому алгебраически избыточен; регуляризация задаёт решение, но не делает эти веса независимыми эффектами.
 
-## Метрики по каждому held-out hackathon
+## Метрики по удержанным событиям
 
 Precision/recall/F1 относятся к положительному классу winner. `Winner share` — доля winners в test; vocabulary/unseen columns показывают переносимость списка тегов.
 
@@ -167,10 +167,10 @@ Python 3.12; версии и только прямые зависимости: [
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt
+uv pip install --python .venv/Scripts/python.exe -r requirements-ml.txt -e .
 .venv/Scripts/python.exe experiments/technology_baseline.py
 ```
 
-Скрипт использует локальные `../data/raw/devpost-hacks-3cb29f15841c7b61fd78a20ff12127e0846dc227.jsonl` и `../data/processed/analytical_projects.csv`; ничего не скачивает. Результаты: `../results/baseline/technology_baseline_results.csv`, `../results/baseline/technology_baseline_coefficients.csv`, `../results/baseline/technology_tag_summary.csv`, `../results/baseline/technology_tag_screening.csv`; подробные per-project ошибки остаются в игнорируемой `../data/processed/`.
+Команда с путями по умолчанию предназначена для отдельной копии. Для сверки опубликованных CSV используйте [сценарий безопасного повтора](../scripts/check_baseline_reproducibility.py), который пишет во временный каталог. Скрипт использует локальные `../data/raw/devpost-hacks-3cb29f15841c7b61fd78a20ff12127e0846dc227.jsonl` и `../data/processed/analytical_projects.csv`; ничего не скачивает. Результаты: `../results/baseline/technology_baseline_results.csv`, `../results/baseline/technology_baseline_coefficients.csv`, `../results/baseline/technology_tag_summary.csv`, `../results/baseline/technology_tag_screening.csv`; подробные per-project ошибки остаются в игнорируемой `../data/processed/`.
 
 **Версии запуска:** numpy 2.5.4, pandas 3.1.1, scikit-learn 1.9.1.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Повтор baseline во временном каталоге и сравнение с сохранёнными CSV.
+"""Повтор технологического эксперимента во временном каталоге и сверка CSV.
 
 Данные не скачиваются. Для дробных столбцов atol=rtol=1e-10; остальные
 столбцы должны совпадать точно. Отсутствие локальных данных — ошибка.
@@ -36,7 +36,7 @@ def main() -> None:
         checked = []
         saved_csvs = sorted((ROOT / "results" / "baseline").glob("*.csv"))
         if not saved_csvs:
-            raise FileNotFoundError("No historical baseline CSVs to compare")
+            raise FileNotFoundError("Не найдены исторические CSV для сверки технологического эксперимента")
         for saved in saved_csvs:
             repeated = output / saved.relative_to(ROOT)
             expected = pd.read_csv(saved)
