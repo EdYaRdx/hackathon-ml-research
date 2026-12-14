@@ -2,22 +2,30 @@
 
 import argparse
 from pathlib import Path
+
+import graph_a4_study as study
 import numpy as np
 import pandas as pd
-from threadpoolctl import threadpool_limits
 import torch
+from graph_a4_study import (
+    CLASSICAL,
+    ROOT,
+    SEEDS,
+    assess,
+    digest,
+    load_inputs,
+    prediction_frame,
+    read_json,
+    run_fold,
+    subset_expanded,
+    write_json,
+)
+from graph_a4_study import LOCAL as LOCAL
+from graph_a4_study import PUBLIC as PUBLIC
+from threadpoolctl import threadpool_limits
 
-from graph_a4_study import (LOCAL, PUBLIC, ROOT, CLASSICAL, SEEDS, assess, digest, load_inputs,
-                            prediction_frame, read_json, run_fold, subset_expanded, write_json)
-import graph_a4_study as study
-from experiment_recipe import validate_recipe
-
-
-def ranking_ap(group):
-    # AP в точках смены порога, с объединением всех совпавших оценок.
-    ranks = group.groupby("score", sort=True).label.agg(["sum", "size"]).iloc[::-1]
-    precision = ranks["sum"].cumsum() / ranks["size"].cumsum()
-    return float((precision * ranks["sum"]).sum() / ranks["sum"].sum())
+from hackathon_ml.evaluation.audit import grouped_average_precision as ranking_ap
+from hackathon_ml.recipes import validate_recipe
 
 
 def read(path):
@@ -49,7 +57,6 @@ def main(*, historical: bool = False, local: Path | None = None):
         if not LOCAL.is_relative_to(ROOT / "data") or LOCAL == (ROOT / "data/graph_a4").resolve():
             raise ValueError("Новая сверка должна использовать отдельный каталог внутри data/")
         study.LOCAL, study.PUBLIC = LOCAL, PUBLIC
-        study.embeddings.LOCAL = LOCAL
         load_inputs.cache_clear()
     torch.use_deterministic_algorithms(True)
     torch.set_num_threads(1)
@@ -61,9 +68,12 @@ def main(*, historical: bool = False, local: Path | None = None):
     if locked["folds"] != plan["folds"]:
         raise ValueError("Разбиения A4 расходятся с планом A3")
     extraction_path = PUBLIC / "extraction.json" if historical else LOCAL / "summaries/extraction.json"
-    for field, path in (("implementation", ROOT / "experiments/graph_a4_study.py"),
-                        ("embeddings_implementation", ROOT / "scripts/graph_a4_embeddings.py"),
-                        ("extraction", extraction_path), ("inventory", LOCAL / "inventory.json")):
+    for field, path in (
+        ("implementation", ROOT / "experiments/graph_a4_study.py"),
+        ("embeddings_implementation", ROOT / "scripts/graph_a4_embeddings.py"),
+        ("extraction", extraction_path),
+        ("inventory", LOCAL / "inventory.json"),
+    ):
         if locked[field + "_sha256"] != digest(path):
             raise ValueError(f"Изменён зафиксированный вход A4: {field}")
     for key, expected in locked["project_embedding_sha256"].items():
@@ -86,21 +96,32 @@ def main(*, historical: bool = False, local: Path | None = None):
             saved = read(PUBLIC / f"{name}-{series}.csv").drop(columns="series")
             pd.testing.assert_frame_equal(saved, calculated, check_dtype=False, atol=1e-12, rtol=0)
         diffs = []
-        for source, metrics, keys in [(ensemble, folds, ["model", "event", "split"]),
-                                      (df, seeds, ["model", "event", "split", "seed"])]:
+        for source, metrics, keys in [
+            (ensemble, folds, ["model", "event", "split"]),
+            (df, seeds, ["model", "event", "split", "seed"]),
+        ]:
             reported = metrics.set_index(keys).average_precision
             for key, group in source.groupby(keys):
                 diffs.append(abs(ranking_ap(group) - reported.loc[key]))
         if not diffs or not max(diffs) < 1e-12:
             raise ValueError(f"Независимый пересчёт AP не совпадает с метриками: {series}")
-        events = folds[folds.split == "test"].pivot(index="event", columns="model", values="average_precision")
+        events = folds[folds.split == "test"].pivot(
+            index="event", columns="model", values="average_precision"
+        )
         no_mad = read(PUBLIC / f"without_madhacks-{series}.csv").set_index("model")
-        np.testing.assert_allclose(no_mad.macro_test_ap, events.drop(index="madhacks", errors="ignore")
-                                   .mean().loc[no_mad.index], atol=1e-12, rtol=0)
+        np.testing.assert_allclose(
+            no_mad.macro_test_ap,
+            events.drop(index="madhacks", errors="ignore").mean().loc[no_mad.index],
+            atol=1e-12,
+            rtol=0,
+        )
         fits = read(PUBLIC / f"fits-{series}.csv")
         if fits.duplicated(["event", "model", "seed"]).any():
             raise ValueError(f"Повторные записи обучения: {series}")
-        if len(fits) != 36 * len(specs) or not fits.loc[fits.model.str.startswith("lr_"), "lr_converged"].all():
+        if (
+            len(fits) != 36 * len(specs)
+            or not fits.loc[fits.model.str.startswith("lr_"), "lr_converged"].all()
+        ):
             raise ValueError(f"Не совпало число обучений или LR не достигла критерия остановки: {series}")
         if series == "a3_loho":
             parameters = read(PUBLIC / "model_parameters.csv")
@@ -116,9 +137,16 @@ def main(*, historical: bool = False, local: Path | None = None):
         controls = {}
         for model in ["dummy", "lr_original", "gin", "pooling"]:
             controls[model] = compare(df[(df.model == model) & (df.split == "test")], old[old.model == model])
-        results[series] = dict(ensemble_oof=len(test), checked_ap=len(diffs),
-                               max_ap_error=max(diffs), a3_max_score_difference=controls)
-    if compare(raw["fixed_d_expanded"], subset_expanded(raw["a3_loho"], plan["folds"]["fixed_d_expanded"])) != 0:
+        results[series] = dict(
+            ensemble_oof=len(test),
+            checked_ap=len(diffs),
+            max_ap_error=max(diffs),
+            a3_max_score_difference=controls,
+        )
+    if (
+        compare(raw["fixed_d_expanded"], subset_expanded(raw["a3_loho"], plan["folds"]["fixed_d_expanded"]))
+        != 0
+    ):
         raise ValueError("Расширенный D не совпадает с подмножеством прогнозов LOHO A4")
 
     # Повтор без загрузки контрольных точек. Первый внешний фолд основного протокола.
@@ -133,8 +161,12 @@ def main(*, historical: bool = False, local: Path | None = None):
     error = compare(prediction_frame(rows), original[original.event == spec["event"]])
     if not error <= 1e-7:
         raise ValueError(f"Повтор первого фолда превысил допуск прогнозов: {error}")
-    results["repeat"] = dict(event=spec["event"], fits=len(fits), predictions=len(rows), max_score_error=error)
-    parameters.assign(trained_in_a4=True).to_csv(PUBLIC / "model_parameters.csv", index=False, lineterminator="\n")
+    results["repeat"] = dict(
+        event=spec["event"], fits=len(fits), predictions=len(rows), max_score_error=error
+    )
+    parameters.assign(trained_in_a4=True).to_csv(
+        PUBLIC / "model_parameters.csv", index=False, lineterminator="\n"
+    )
     write_json(PUBLIC / "verification.json", results)
     print(results)
 

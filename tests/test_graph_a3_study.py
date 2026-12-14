@@ -1,7 +1,7 @@
 """Проверки изоляции преобразований и точных тестовых ID в A3."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -15,7 +15,7 @@ from graph_a3_study import fold, graph_inputs, subset_expanded, train_transform
 
 
 def test_missing_values_are_imputed_on_train_only():
-    values = pd.DataFrame([[0., np.nan], [3., np.nan], [999., 8.]], index=["a", "b", "c"])
+    values = pd.DataFrame([[0.0, np.nan], [3.0, np.nan], [999.0, 8.0]], index=["a", "b", "c"])
     train, test = values.loc[["a", "b"]], values.loc[["c"]]
     original = values.copy(deep=True)
     x, v = train_transform(values, train, test)
@@ -27,10 +27,14 @@ def test_missing_values_are_imputed_on_train_only():
 
 
 def test_expanded_comparison_preserves_historical_test_ids():
-    scores = pd.DataFrame({
-        "event": ["e"] * 4, "split": ["train", "train", "test", "test"],
-        "project_id": ["a", "b", "c", "d"], "score": [0., 1., .2, .8],
-    })
+    scores = pd.DataFrame(
+        {
+            "event": ["e"] * 4,
+            "split": ["train", "train", "test", "test"],
+            "project_id": ["a", "b", "c", "d"],
+            "score": [0.0, 1.0, 0.2, 0.8],
+        }
+    )
     spec = fold("e", ["a", "b"], ["d"])
     subset = subset_expanded(scores, [spec])
     assert subset.project_id.to_list() == ["a", "b", "d"]

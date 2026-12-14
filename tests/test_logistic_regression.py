@@ -3,37 +3,42 @@
 Запуск: python -m pytest tests/test_logistic_regression.py -q
 Одна проверка: добавьте -k sigmoid (или часть другого имени).
 """
+
 import numpy as np
 import pytest
 from sklearn.linear_model import LogisticRegression
 
 from hackathon_ml.logistic_regression import (
-    NumpyLogisticRegression, binary_cross_entropy, linear_score,
-    loss_and_gradients, sigmoid,
+    NumpyLogisticRegression,
+    binary_cross_entropy,
+    linear_score,
+    loss_and_gradients,
+    sigmoid,
 )
 
 
 def small_data():
     """Фиксированный синтетический пример, не строки исходного датасета."""
-    X = np.array([[-2., -1.], [-1., 0.], [-0.5, 1.], [0., -1.],
-                  [0.5, 0.], [1., 1.], [1.5, -0.5], [2., 1.]])
+    X = np.array(
+        [[-2.0, -1.0], [-1.0, 0.0], [-0.5, 1.0], [0.0, -1.0], [0.5, 0.0], [1.0, 1.0], [1.5, -0.5], [2.0, 1.0]]
+    )
     y = np.array([0, 0, 1, 0, 1, 1, 0, 1])
     return X, y
 
 
 def test_linear_score_shape_and_values():
-    X = np.array([[1., 2.], [3., 4.], [-1., 0.]])
-    actual = linear_score(X, np.array([2., -1.]), 0.5)
+    X = np.array([[1.0, 2.0], [3.0, 4.0], [-1.0, 0.0]])
+    actual = linear_score(X, np.array([2.0, -1.0]), 0.5)
     assert actual.shape == (3,)
     np.testing.assert_allclose(actual, [0.5, 2.5, -1.5])
 
 
 def test_sigmoid_is_stable():
     with np.errstate(over="raise", invalid="raise"):
-        probabilities = sigmoid(np.array([-1000., -1., 0., 1., 1000.]))
+        probabilities = sigmoid(np.array([-1000.0, -1.0, 0.0, 1.0, 1000.0]))
     assert probabilities.shape == (5,)
     assert np.isfinite(probabilities).all()
-    np.testing.assert_allclose(probabilities[[0, 2, 4]], [0., 0.5, 1.])
+    np.testing.assert_allclose(probabilities[[0, 2, 4]], [0.0, 0.5, 1.0])
     assert np.all(np.diff(probabilities) >= 0)
     assert np.all((0 <= probabilities) & (probabilities <= 1))
 
@@ -42,10 +47,10 @@ def test_bce_values_and_extreme_logits():
     y = np.array([0, 1])
     assert binary_cross_entropy(y, np.zeros(2)) == pytest.approx(np.log(2))
     with np.errstate(over="raise", invalid="raise"):
-        correct = binary_cross_entropy(y, np.array([-1000., 1000.]))
-        incorrect = binary_cross_entropy(y, np.array([1000., -1000.]))
-    assert correct == pytest.approx(0., abs=1e-12)
-    assert incorrect == pytest.approx(1000.)
+        correct = binary_cross_entropy(y, np.array([-1000.0, 1000.0]))
+        incorrect = binary_cross_entropy(y, np.array([1000.0, -1000.0]))
+    assert correct == pytest.approx(0.0, abs=1e-12)
+    assert incorrect == pytest.approx(1000.0)
 
 
 def test_gradients_by_finite_differences():
@@ -70,7 +75,7 @@ def test_gradients_by_finite_differences():
 def test_l2_matches_loss_and_gradient_contract():
     X, y = small_data()
     weights, bias, l2 = np.array([0.3, -0.2]), 0.4, 0.2
-    base_loss, base_gradient, base_bias = loss_and_gradients(X, y, weights, bias, 0.)
+    base_loss, base_gradient, base_bias = loss_and_gradients(X, y, weights, bias, 0.0)
     loss, gradient, bias_gradient = loss_and_gradients(X, y, weights, bias, l2)
     assert loss - base_loss == pytest.approx(l2 / 2 * np.dot(weights, weights))
     np.testing.assert_allclose(gradient - base_gradient, l2 * weights)
@@ -79,7 +84,7 @@ def test_l2_matches_loss_and_gradient_contract():
 
 def test_small_gradient_step_decreases_loss():
     X, y = small_data()
-    weights, bias, l2 = np.zeros(X.shape[1]), 0., 0.2
+    weights, bias, l2 = np.zeros(X.shape[1]), 0.0, 0.2
     loss, gradient, bias_gradient = loss_and_gradients(X, y, weights, bias, l2)
     updated = loss_and_gradients(X, y, weights - 0.05 * gradient, bias - 0.05 * bias_gradient, l2)[0]
     assert updated < loss
@@ -98,7 +103,7 @@ def test_prediction_shapes_and_probability_contract():
     np.testing.assert_array_equal(model.classes_, [0, 1])
     assert np.isfinite(probabilities).all()
     assert np.all((0 <= probabilities) & (probabilities <= 1))
-    np.testing.assert_allclose(probabilities.sum(axis=1), 1.)
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1.0)
     np.testing.assert_array_equal(predictions, (probabilities[:, 1] > 0.5).astype(int))
 
 
@@ -118,11 +123,11 @@ def test_matches_sklearn_on_fixed_data():
 
 def test_refit_resets_state_and_records_initial_loss():
     X, y = small_data()
-    model = NumpyLogisticRegression(max_iter=3, tol=0.)
+    model = NumpyLogisticRegression(max_iter=3, tol=0.0)
     model.fit(X, y)
     expected_weights = model.coef_.copy()
     expected_history = model.loss_history_.copy()
-    model.coef_[:] = 99.
+    model.coef_[:] = 99.0
     model.fit(X, y)
     np.testing.assert_array_equal(model.coef_, expected_weights)
     assert model.loss_history_ == expected_history
@@ -132,18 +137,23 @@ def test_refit_resets_state_and_records_initial_loss():
 
 
 def test_loss_stop_and_probability_tie():
-    model = NumpyLogisticRegression(tol=0.).fit(np.zeros((4, 2)), [0, 1, 0, 1])
+    model = NumpyLogisticRegression(tol=0.0).fit(np.zeros((4, 2)), [0, 1, 0, 1])
     assert model.n_iter_ == 1 and model.converged_
     assert model.stop_reason_ == "loss_change"
-    np.testing.assert_array_equal(model.predict_proba([[0., 0.]]), [[0.5, 0.5]])
-    np.testing.assert_array_equal(model.predict([[0., 0.]]), [0])
+    np.testing.assert_array_equal(model.predict_proba([[0.0, 0.0]]), [[0.5, 0.5]])
+    np.testing.assert_array_equal(model.predict([[0.0, 0.0]]), [0])
 
 
 def test_invalid_training_arrays_raise_clear_errors():
     X, y = small_data()
-    invalid = [(np.empty((0, 2)), []), (np.full_like(X, np.nan), y),
-               (X, y[:, None]), (X, y[:-1]), (X, np.full_like(y, 2)),
-               (X, np.zeros_like(y))]
+    invalid = [
+        (np.empty((0, 2)), []),
+        (np.full_like(X, np.nan), y),
+        (X, y[:, None]),
+        (X, y[:-1]),
+        (X, np.full_like(y, 2)),
+        (X, np.zeros_like(y)),
+    ]
     for features, labels in invalid:
         with pytest.raises(ValueError):
             NumpyLogisticRegression().fit(features, labels)
@@ -151,8 +161,14 @@ def test_invalid_training_arrays_raise_clear_errors():
 
 def test_invalid_parameters_raise_clear_errors():
     X, y = small_data()
-    for parameters in [{"learning_rate": 0}, {"learning_rate": np.inf},
-                       {"max_iter": 1.5}, {"max_iter": True}, {"l2": -1}, {"tol": -1}]:
+    for parameters in [
+        {"learning_rate": 0},
+        {"learning_rate": np.inf},
+        {"max_iter": 1.5},
+        {"max_iter": True},
+        {"l2": -1},
+        {"tol": -1},
+    ]:
         with pytest.raises(ValueError):
             NumpyLogisticRegression(**parameters).fit(X, y)
 

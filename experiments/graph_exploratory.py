@@ -1,26 +1,31 @@
 """Сравнение табличных и графовых моделей на трёх хакатонах (Exploratory D)."""
+
 from __future__ import annotations
 
 import argparse
+import platform
 from copy import copy
 from importlib.metadata import version
-import json
 from pathlib import Path
-import platform
 from time import perf_counter
 
 import numpy as np
 import pandas as pd
+import torch
+from graph_exploratory_inputs import feature_blocks, load_inputs
+from graph_exploratory_results import write_results
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
 from threadpoolctl import threadpool_limits
-import torch
 from torch_geometric.loader import DataLoader
 
-from graph_exploratory_inputs import Inputs, digest, feature_blocks, graph_sets, load_inputs, read_json
-from graph_exploratory_results import write_results
-from experiment_recipe import build_recipe, validate_recipe
-from hackathon_ml.gnn import GraphClassifier, fit_graph_model
+from hackathon_ml.artifacts import digest, read_json
+from hackathon_ml.artifacts import write_new_json as write_json
+from hackathon_ml.gnn import build_graph_model as build_model
+from hackathon_ml.gnn import fit_graph_model
+from hackathon_ml.gnn import predict_graph_probabilities as predict
+from hackathon_ml.graph_data import Inputs, graph_sets
+from hackathon_ml.recipes import build_recipe, validate_recipe
 
 LR = {"C": 1.0, "solver": "lbfgs", "max_iter": 1000, "tol": 1e-8}
 CLASSICAL = ("dummy", "lr_original", "lr_graph_aggregates", "lr_metadata", "lr_code_profile")
@@ -30,19 +35,22 @@ THRESHOLD = 0.5
 
 
 def make_plan(inputs: Inputs, protocol: dict, *, historical: bool = False) -> dict:
-    plan = {"schema": 1, **inputs.fingerprint, "models": [*CLASSICAL, *NEURAL],
-            "diagnostics": [ABLATION], "lr": LR, "threshold": THRESHOLD,
-            "training": protocol["graph_training"], "device": "cpu", "threads": 1,
-            "nn_score": "mean_of_three_probabilities_before_ap", "primary_gate": "FAIL"}
+    plan = {
+        "schema": 1,
+        **inputs.fingerprint,
+        "models": [*CLASSICAL, *NEURAL],
+        "diagnostics": [ABLATION],
+        "lr": LR,
+        "threshold": THRESHOLD,
+        "training": protocol["graph_training"],
+        "device": "cpu",
+        "threads": 1,
+        "nn_score": "mean_of_three_probabilities_before_ap",
+        "primary_gate": "FAIL",
+    }
     if not historical:
         plan["computational_recipe"] = build_recipe("D")
     return plan
-
-
-def write_json(path: Path, payload: dict) -> None:
-    with path.open("x", encoding="utf-8", newline="\n") as stream:
-        json.dump(payload, stream, sort_keys=True, indent=2, allow_nan=False)
-        stream.write("\n")
 
 
 def view_edges(graphs, edges):
@@ -52,26 +60,6 @@ def view_edges(graphs, edges):
         view.edge_index = edge_index
         views.append(view)
     return views
-
-
-@torch.inference_mode()
-def predict(model, graphs, batch_size):
-    model.eval()
-    return torch.cat([model(batch).sigmoid() for batch in DataLoader(graphs, batch_size=batch_size)]).numpy()
-
-
-def build_model(method: str, seed: int, n_features: int, tabular_dim: int) -> GraphClassifier:
-    torch.manual_seed(seed)
-    if method == "gin_tabular":
-        return GraphClassifier(n_features, tabular_dim=tabular_dim)
-    gin = GraphClassifier(n_features)
-    if method != "pooling":
-        return gin
-    pooling = GraphClassifier(n_features, message_passing=False)
-    pooling.first.load_state_dict(gin.first.nn.state_dict())
-    pooling.second.load_state_dict(gin.second.nn.state_dict())
-    pooling.output.load_state_dict(gin.output.state_dict())
-    return pooling
 
 
 def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: list, losses: list) -> None:
@@ -87,9 +75,13 @@ def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: 
     def record(method, seed, split, scores):
         frame = train if split == "train" else test
         if len(scores) != len(frame) or not np.isfinite(scores).all() or ((scores < 0) | (scores > 1)).any():
-            raise FloatingPointError(f"Некорректные вероятности метода {method}, событие {event}, часть {split}")
-        predictions.extend((method, event, seed, split, pid, int(label), float(score))
-                           for pid, label, score in zip(frame.index, frame.is_winner, scores, strict=True))
+            raise FloatingPointError(
+                f"Некорректные вероятности метода {method}, событие {event}, часть {split}"
+            )
+        predictions.extend(
+            (method, event, seed, split, pid, int(label), float(score))
+            for pid, label, score in zip(frame.index, frame.is_winner, scores, strict=True)
+        )
 
     for method in CLASSICAL:
         if method == "dummy":
@@ -111,15 +103,32 @@ def run_fold(inputs: Inputs, fold: dict, config: dict, predictions: list, fits: 
 
     for seed in config["seeds"]:
         for method in NEURAL:
-            fit_graphs, eval_graphs = (train_calls, test_calls) if method == "gin_calls" else (train_graphs, test_graphs)
-            model = build_model(method, seed, train_graphs[0].num_node_features, blocks["lr_original"][0].shape[1])
-            loader = DataLoader(fit_graphs, batch_size=config["batch_size"], shuffle=True,
-                                generator=torch.Generator().manual_seed(seed))
+            fit_graphs, eval_graphs = (
+                (train_calls, test_calls) if method == "gin_calls" else (train_graphs, test_graphs)
+            )
+            model = build_model(
+                method, seed, train_graphs[0].num_node_features, blocks["lr_original"][0].shape[1]
+            )
+            loader = DataLoader(
+                fit_graphs,
+                batch_size=config["batch_size"],
+                shuffle=True,
+                generator=torch.Generator().manual_seed(seed),
+            )
             start = perf_counter()
             loss = fit_graph_model(model, loader, epochs=config["epochs"], lr=config["lr"], device="cpu")
             duration = perf_counter() - start
             tag = str(seed)
-            fits.append((method, event, tag, sum(p.numel() for p in model.parameters() if p.requires_grad), duration, None))
+            fits.append(
+                (
+                    method,
+                    event,
+                    tag,
+                    sum(p.numel() for p in model.parameters() if p.requires_grad),
+                    duration,
+                    None,
+                )
+            )
             losses.extend((method, event, tag, ep, value) for ep, value in enumerate(loss, 1))
             record(method, tag, "train", predict(model, fit_graphs, config["batch_size"]))
             record(method, tag, "test", predict(model, eval_graphs, config["batch_size"]))
@@ -133,14 +142,20 @@ def main() -> None:
     for key in ("protocol", "a1", "source", "analytical", "cache", "plan"):
         parser.add_argument(f"--{key}", type=Path, required=True)
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--freeze", action="store_true", help="сохранить хеши входов и настройки без обучения")
+    action.add_argument(
+        "--freeze", action="store_true", help="сохранить хеши входов и настройки без обучения"
+    )
     action.add_argument("--out", type=Path, help="новый каталог для результатов обучения")
-    parser.add_argument("--historical-recipe", action="store_true", help="проверить прежний формат без нового SHA-рецепта")
+    parser.add_argument(
+        "--historical-recipe", action="store_true", help="проверить прежний формат без нового SHA-рецепта"
+    )
     args = parser.parse_args()
     if args.freeze and args.historical_recipe:
         parser.error("Нельзя фиксировать новый запуск в историческом формате")
     local_data = Path(__file__).resolve().parents[1] / "data"
-    if any(not path.resolve().is_relative_to(local_data) for path in (args.plan, args.out) if path is not None):
+    if any(
+        not path.resolve().is_relative_to(local_data) for path in (args.plan, args.out) if path is not None
+    ):
         parser.error("Для плана и построчных прогнозов укажите путь внутри игнорируемого data/")
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -150,7 +165,9 @@ def main() -> None:
         if args.freeze:
             args.plan.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.plan, plan)
-            print(f"Зафиксировано {len(inputs.frame)} проектов, SHA-256 плана {digest(args.plan)}", flush=True)
+            print(
+                f"Зафиксировано {len(inputs.frame)} проектов, SHA-256 плана {digest(args.plan)}", flush=True
+            )
             return
         saved = read_json(args.plan)
         validate_recipe(saved, "D", historical=args.historical_recipe)
@@ -161,19 +178,59 @@ def main() -> None:
         for fold in inputs.folds:
             run_fold(inputs, fold, plan["training"], predictions, fits, losses)
         expected_runs = {method: ("fixed",) for method in CLASSICAL}
-        expected_runs.update({method: tuple(map(str, plan["training"]["seeds"])) for method in (*NEURAL, ABLATION)})
-        write_results(args.out, pd.DataFrame(predictions, columns=["model", "event", "seed", "split", "project_id", "label", "score"]),
-                      pd.DataFrame(fits, columns=["model", "event", "seed", "parameters", "fit_seconds", "lr_iterations"]),
-                      pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]), THRESHOLD,
-                      folds=inputs.folds, labels=inputs.frame.is_winner, expected_runs=expected_runs,
-                      test_only=(ABLATION,))
-        write_json(args.out / "run.json", {"plan_sha256": digest(args.plan), "input_sha256": plan["input_sha256"],
-                   "recipe_format": "historical-v1-unverified" if args.historical_recipe else "computational-v2",
-                   **({"computational_recipe": plan["computational_recipe"]} if not args.historical_recipe else {}),
-                   "cohort_sha256": plan["cohort_sha256"], "folds": plan["folds"], "primary_gate": plan["primary_gate"],
-                   "training": plan["training"], "lr": LR, "threshold": THRESHOLD, "device": "cpu", "threads": 1,
-                   "python": platform.python_version(), "platform": platform.platform(),
-                   "versions": {k: version(k) for k in ("numpy", "pandas", "scikit-learn", "torch", "torch-geometric", "matplotlib", "threadpoolctl")}})
+        expected_runs.update(
+            {method: tuple(map(str, plan["training"]["seeds"])) for method in (*NEURAL, ABLATION)}
+        )
+        write_results(
+            args.out,
+            pd.DataFrame(
+                predictions, columns=["model", "event", "seed", "split", "project_id", "label", "score"]
+            ),
+            pd.DataFrame(
+                fits, columns=["model", "event", "seed", "parameters", "fit_seconds", "lr_iterations"]
+            ),
+            pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]),
+            THRESHOLD,
+            folds=inputs.folds,
+            labels=inputs.frame.is_winner,
+            expected_runs=expected_runs,
+            test_only=(ABLATION,),
+        )
+        write_json(
+            args.out / "run.json",
+            {
+                "plan_sha256": digest(args.plan),
+                "input_sha256": plan["input_sha256"],
+                "recipe_format": "historical-v1-unverified" if args.historical_recipe else "computational-v2",
+                **(
+                    {"computational_recipe": plan["computational_recipe"]}
+                    if not args.historical_recipe
+                    else {}
+                ),
+                "cohort_sha256": plan["cohort_sha256"],
+                "folds": plan["folds"],
+                "primary_gate": plan["primary_gate"],
+                "training": plan["training"],
+                "lr": LR,
+                "threshold": THRESHOLD,
+                "device": "cpu",
+                "threads": 1,
+                "python": platform.python_version(),
+                "platform": platform.platform(),
+                "versions": {
+                    k: version(k)
+                    for k in (
+                        "numpy",
+                        "pandas",
+                        "scikit-learn",
+                        "torch",
+                        "torch-geometric",
+                        "matplotlib",
+                        "threadpoolctl",
+                    )
+                },
+            },
+        )
 
 
 if __name__ == "__main__":

@@ -27,6 +27,10 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+.coverage.*
+coverage.xml
+.mypy_cache/
+.ruff_cache/
 *.egg-info/
 build/
 dist/

@@ -1,4 +1,5 @@
 """Разделение выборки с удержанием одного хакатона целиком."""
+
 from __future__ import annotations
 
 import pandas as pd

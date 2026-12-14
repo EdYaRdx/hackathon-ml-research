@@ -1,7 +1,7 @@
 """Проверки подготовки эмбеддингов и сопоставимости графовых входов A4."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,7 +22,9 @@ def test_chunks_preserve_all_tokens_once():
 
 
 def test_result_lines_are_removed_without_labels():
-    text, info = clean_text(b"# First place at a hackathon\ndef compute(x):\n    return x * 2\n# prize winner\n")
+    text, info = clean_text(
+        b"# First place at a hackathon\ndef compute(x):\n    return x * 2\n# prize winner\n"
+    )
     assert text == "def compute(x):\n    return x * 2\n"
     assert info["removed_lines"] == 2
     assert 0 < info["retained_char_fraction"] < 1
@@ -32,8 +34,8 @@ def test_result_lines_are_removed_without_labels():
 
 
 def test_normalization_rejects_missing_or_invalid_vectors():
-    np.testing.assert_allclose(normalize(np.array([3., 4.])), [.6, .8])
-    for values in ([0., 0.], [np.nan, 1.], [np.inf, 1.]):
+    np.testing.assert_allclose(normalize(np.array([3.0, 4.0])), [0.6, 0.8])
+    for values in ([0.0, 0.0], [np.nan, 1.0], [np.inf, 1.0]):
         with pytest.raises(ValueError):
             normalize(np.array(values))
 
@@ -45,7 +47,9 @@ def test_empty_file_is_not_encoded_or_cached_as_success(tmp_path, monkeypatch):
     path = tmp_path / "empty.py"
     path.write_bytes(b"")
     import json
+
     from graph_a4_embeddings import CONFIG
+
     content_hash = sha(b"")
     key = sha((content_hash + json.dumps(CONFIG, sort_keys=True)).encode())
     row = {"key": key, "path": str(path), "content_sha256": content_hash}
@@ -74,7 +78,9 @@ def test_cache_reuses_only_matching_configuration(tmp_path, monkeypatch):
     path = tmp_path / "sample.py"
     path.write_bytes(b"return 1\n")
     import json
+
     from graph_a4_embeddings import CONFIG
+
     content_hash = sha(path.read_bytes())
     key = sha((content_hash + json.dumps(CONFIG, sort_keys=True)).encode())
     row = {"key": key, "path": str(path), "content_sha256": content_hash}
@@ -111,14 +117,15 @@ def test_file_mean_weights_the_last_short_chunk_by_tokens():
     from graph_a4_embeddings import Encoder
 
     encoder = Encoder.__new__(Encoder)
-    encoder.encode_chunks = lambda chunks: np.array([[1., 0.], [0., 1.]])
+    encoder.encode_chunks = lambda chunks: np.array([[1.0, 0.0], [0.0, 1.0]])
     vector = encoder.encode([[10, 11], [12]])
-    np.testing.assert_allclose(vector, normalize(np.array([2., 1.])))
+    np.testing.assert_allclose(vector, normalize(np.array([2.0, 1.0])))
 
 
 def _extract_fixture(tmp_path, monkeypatch, *, text=b"x"):
     import json
     import types
+
     import graph_a4_embeddings as module
 
     local, public = tmp_path / "local", tmp_path / "public"
@@ -127,10 +134,17 @@ def _extract_fixture(tmp_path, monkeypatch, *, text=b"x"):
     source = tmp_path / "sample.py"
     source.write_bytes(text)
     content_hash = sha(text)
-    row = {"key": sha((content_hash + json.dumps(module.CONFIG, sort_keys=True)).encode()),
-           "content_sha256": content_hash, "path": str(source), "status": "ready",
-           "project_id": "project-one", "position": 0, "loho": True,
-           "removed_lines": 0, "retained_char_fraction": 1.0}
+    row = {
+        "key": sha((content_hash + json.dumps(module.CONFIG, sort_keys=True)).encode()),
+        "content_sha256": content_hash,
+        "path": str(source),
+        "status": "ready",
+        "project_id": "project-one",
+        "position": 0,
+        "loho": True,
+        "removed_lines": 0,
+        "retained_char_fraction": 1.0,
+    }
     module.write_json(local / "inventory.json", {"config": module.CONFIG, "files": [row]})
 
     class FakeEncoder:
@@ -138,8 +152,9 @@ def _extract_fixture(tmp_path, monkeypatch, *, text=b"x"):
             self.calls = 0
             self.computed_chunks = 0
             self.fail_on_call = fail_on_call
-            self.torch = types.SimpleNamespace(cuda=types.SimpleNamespace(
-                max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0))
+            self.torch = types.SimpleNamespace(
+                cuda=types.SimpleNamespace(max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0)
+            )
 
         def tokenize(self, cleaned):
             return [[index] * min(module.CONFIG["chunk_tokens"], 10) for index in range(35)]
@@ -214,6 +229,7 @@ def test_extract_rebuilds_corrupt_final_vector_record(tmp_path, monkeypatch):
 def test_extract_interrupted_during_final_publish(tmp_path, monkeypatch):
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
     with monkeypatch.context() as patch:
+
         def stop(path, info):
             raise KeyboardInterrupt
 
@@ -231,7 +247,9 @@ def test_extract_interrupted_during_final_publish(tmp_path, monkeypatch):
 
 def test_batch_change_isolates_cache_and_repeated_nodes(tmp_path, monkeypatch):
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
-    module.write_json(local / "inventory.json", {"config": module.CONFIG, "files": [row, dict(row, position=1)]})
+    module.write_json(
+        local / "inventory.json", {"config": module.CONFIG, "files": [row, dict(row, position=1)]}
+    )
     first = FakeEncoder()
     module.extract(first, historical=True)
     assert first.computed_chunks == 35
@@ -285,11 +303,18 @@ def test_study_pipeline_on_synthetic_train_test():
     sys.path.insert(0, str(ROOT / "experiments"))
     from graph_a3_study import fold, graph_inputs, prediction_frame
     from graph_a4_study import assess, run_fold
+
     from hackathon_ml.features.metadata import METADATA_FEATURES
 
-    frame = pd.DataFrame({"is_winner": [False, True, False, True],
-                          "technology_tags": [("python",)] * 4, "technology_count": [1] * 4,
-                          **{k: [1.] * 4 for k in METADATA_FEATURES}}, index=list("abcd"))
+    frame = pd.DataFrame(
+        {
+            "is_winner": [False, True, False, True],
+            "technology_tags": [("python",)] * 4,
+            "technology_count": [1] * 4,
+            **{k: [1.0] * 4 for k in METADATA_FEATURES},
+        },
+        index=list("abcd"),
+    )
     nodes = [[".py", 10, 2, 1, 0], [".py", 20, 4, 1, 0]]
     rows = {pid: {"projection": {"nodes": nodes, "edges": [[0, 1]]}} for pid in frame.index}
     inputs = graph_inputs(frame, rows)
@@ -308,7 +333,9 @@ def test_study_pipeline_on_synthetic_train_test():
     summary, *_ = assess(scored, [spec])
     assert len(summary) == 16 and len(fits) == 36
     assert (summary.test_projects == 2).all()
-    assert torch.equal(inputs.graphs["a"].x[:, -4:], torch.tensor([[10., 2., 1., 0.], [20., 4., 1., 0.]]))
+    assert torch.equal(
+        inputs.graphs["a"].x[:, -4:], torch.tensor([[10.0, 2.0, 1.0, 0.0], [20.0, 4.0, 1.0, 0.0]])
+    )
     with pytest.raises(ValueError):
         assess(pd.concat([scored, scored.iloc[:1]]), [spec])
     changed = scored.copy()

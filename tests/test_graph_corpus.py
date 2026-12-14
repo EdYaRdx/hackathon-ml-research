@@ -1,4 +1,5 @@
 """При повторном запуске граф должен соответствовать тем же исходникам."""
+
 import json
 from pathlib import Path
 
@@ -15,11 +16,25 @@ def qualified_item(tmp_path, monkeypatch):
     code = source / "module.py"
     code.write_text("def f(): return 1\n", encoding="utf-8")
     graph = tmp_path / "graph.json"
-    graph.write_text(json.dumps({
-        "directed": True, "graph": {"schema_version": 1, "graphify_version": "0.9.129"},
-        "nodes": [{"id": "f", "source_file": "module.py", "file_type": "code", "_origin": "ast", "_callable": True}],
-        "links": [],
-    }), encoding="utf-8")
+    graph.write_text(
+        json.dumps(
+            {
+                "directed": True,
+                "graph": {"schema_version": 1, "graphify_version": "0.9.129"},
+                "nodes": [
+                    {
+                        "id": "f",
+                        "source_file": "module.py",
+                        "file_type": "code",
+                        "_origin": "ast",
+                        "_callable": True,
+                    }
+                ],
+                "links": [],
+            }
+        ),
+        encoding="utf-8",
+    )
     log = tmp_path / "parser.log"
     log.write_text("", encoding="utf-8")
     identity = {"repo_id": 1, "sha": "0" * 40, "recipe": "1" * 20}

@@ -1,4 +1,5 @@
 """Сравнение двухслойной GIN и контроля без рёбер на символьных графах."""
+
 from collections import Counter
 from copy import copy
 from time import perf_counter
@@ -7,10 +8,11 @@ import numpy as np
 import torch
 from torch_geometric.loader import DataLoader
 
-from graph_exploratory import build_model, predict
-from graph_exploratory_inputs import digest, read_json, tensor_digest
-from graphify_symbol_pyg import symbol_graph
+from hackathon_ml.artifacts import digest, read_json, tensor_digest
+from hackathon_ml.gnn import build_graph_model as build_model
 from hackathon_ml.gnn import fit_graph_model
+from hackathon_ml.gnn import predict_graph_probabilities as predict
+from hackathon_ml.graph_data import symbol_graph
 
 MODELS = ("dummy", "pooling", "gin")
 PROJECTION = "local-ast-symbols-v1:type+language; reciprocal ownership; directed extracted imports/calls"
@@ -34,11 +36,15 @@ def load_symbols(inputs, protocol, cache):
         graph, counts = symbol_graph(read_json(path), inputs.file_paths[pid], files)
         graph.validate(raise_on_error=True)
         audit.update(counts)
-        audit.update(projects=1, projects_with_symbol_calls=bool(counts["calls"]),
-                     projects_with_internal_file_calls=bool(counts["within_file_calls"]),
-                     projects_with_cross_file_symbol_calls=bool(counts["between_file_calls"]),
-                     file_import_edges=files.num_edges, file_import_calls_edges=inputs.calls[pid].shape[1],
-                     symbol_edges=graph.num_edges)
+        audit.update(
+            projects=1,
+            projects_with_symbol_calls=bool(counts["calls"]),
+            projects_with_internal_file_calls=bool(counts["within_file_calls"]),
+            projects_with_cross_file_symbol_calls=bool(counts["between_file_calls"]),
+            file_import_edges=files.num_edges,
+            file_import_calls_edges=inputs.calls[pid].shape[1],
+            symbol_edges=graph.num_edges,
+        )
         max_nodes, max_edges = max(max_nodes, graph.num_nodes), max(max_edges, graph.num_edges)
         graphs[pid] = graph
         signatures[pid] = {"x": tensor_digest(graph.x), "edges": tensor_digest(graph.edge_index)}
@@ -63,8 +69,10 @@ def run_symbol_fold(graphs, frame, fold, config, predictions, fits, losses):
         labels = ordered[split]
         if not np.isfinite(scores).all():
             raise FloatingPointError(f"Неконечная оценка для метода {method}, событие {event}")
-        predictions.extend((method, event, seed, split, pid, int(y), float(p))
-                           for (pid, y), p in zip(labels.items(), scores, strict=True))
+        predictions.extend(
+            (method, event, seed, split, pid, int(y), float(p))
+            for (pid, y), p in zip(labels.items(), scores, strict=True)
+        )
 
     train, test = map(samples, ordered.values())
     start = perf_counter()
@@ -75,13 +83,26 @@ def run_symbol_fold(graphs, frame, fold, config, predictions, fits, losses):
     for seed in config["seeds"]:
         for method in MODELS[1:]:
             model = build_model(method, seed, train[0].num_node_features, 0)
-            loader = DataLoader(train, batch_size=config["batch_size"], shuffle=True,
-                                generator=torch.Generator().manual_seed(seed))
+            loader = DataLoader(
+                train,
+                batch_size=config["batch_size"],
+                shuffle=True,
+                generator=torch.Generator().manual_seed(seed),
+            )
             start = perf_counter()
             loss = fit_graph_model(model, loader, epochs=config["epochs"], lr=config["lr"], device="cpu")
             seconds = perf_counter() - start
             tag = str(seed)
-            fits.append((method, event, tag, sum(p.numel() for p in model.parameters() if p.requires_grad), seconds, None))
+            fits.append(
+                (
+                    method,
+                    event,
+                    tag,
+                    sum(p.numel() for p in model.parameters() if p.requires_grad),
+                    seconds,
+                    None,
+                )
+            )
             losses.extend((method, event, tag, ep, value) for ep, value in enumerate(loss, 1))
             record(method, tag, "train", predict(model, train, config["batch_size"]))
             record(method, tag, "test", predict(model, test, config["batch_size"]))

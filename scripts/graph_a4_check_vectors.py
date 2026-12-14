@@ -1,14 +1,23 @@
 """Проверка всех файлов и проекций A4 по локальному кэшу без вызовов Qwen."""
 
-from collections import defaultdict
 import argparse
 import json
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-
-from graph_a4_embeddings import (CONFIG, LOCAL, PUBLIC, ROOT, cached, clean_text, read_json,
-                                 sha, vector_digest, write_json)
+from graph_a4_embeddings import (
+    CONFIG,
+    LOCAL,
+    PUBLIC,
+    ROOT,
+    cached,
+    clean_text,
+    read_json,
+    sha,
+    vector_digest,
+    write_json,
+)
 
 
 def verify(*, historical: bool = False) -> None:
@@ -20,7 +29,11 @@ def verify(*, historical: bool = False) -> None:
     extraction = read_json(PUBLIC / "extraction.json")
     if inv["config"] != CONFIG:
         raise ValueError("Конфигурация инвентаря не соответствует историческому A4")
-    if not sha((LOCAL / "inventory.json").read_bytes()) == audit["inventory_sha256"] == extraction["inventory_sha256"]:
+    if (
+        not sha((LOCAL / "inventory.json").read_bytes())
+        == audit["inventory_sha256"]
+        == extraction["inventory_sha256"]
+    ):
         raise ValueError("SHA-256 инвентаря расходится с аудитом или извлечением A4")
     manifest = read_json(ROOT / "data/graph_a3/engineering-v1/manifest.json")
     graphs = {r["project_id"]: r for r in manifest["rows"] if r["admit"]["90"]}
@@ -39,7 +52,9 @@ def verify(*, historical: bool = False) -> None:
     for pid, rows in by_project.items():
         g, obj = graphs[pid], objects[pid]
         source = ROOT / "data/graph_corpus/objects" / obj["recipe"] / obj["object"] / "source"
-        paths = sorted(f["path"] for f in g["files"] if g["category"] == "full" or f["state"].startswith("verified"))
+        paths = sorted(
+            f["path"] for f in g["files"] if g["category"] == "full" or f["state"].startswith("verified")
+        )
         with np.load(LOCAL / "projects" / (sha(pid.encode()) + ".npz"), allow_pickle=False) as data:
             e, mask = data["embeddings"], data["available"]
         if e.dtype != np.float32 or e.shape != (len(rows), CONFIG["dimension"]):
@@ -84,19 +99,31 @@ def verify(*, historical: bool = False) -> None:
     if any(totals[k] != budget[k] for k in totals):
         raise ValueError("Число токенов или фрагментов расходится с бюджетом A4")
     pilot = read_json(PUBLIC / "pilot.json")["config"]
-    reference = sorted((sha((r["content_sha256"] + json.dumps(pilot, sort_keys=True)).encode()), r["key"])
-                       for r in {r["key"]: r for r in inv["files"] if r["status"] == "ready"}.values())
+    reference = sorted(
+        (sha((r["content_sha256"] + json.dumps(pilot, sort_keys=True)).encode()), r["key"])
+        for r in {r["key"]: r for r in inv["files"] if r["status"] == "ready"}.values()
+    )
     reference = sorted(reference, key=lambda x: sha(("a4-pilot:" + x[0]).encode()))[:8]
     if not set(unique).isdisjoint(old for old, _ in reference):
         raise ValueError("Кэш полного расчёта смешан с конфигурацией пилота")
+
     def vector(key):
         return np.load(LOCAL / "vectors" / (key + ".npy"), allow_pickle=False)
+
     pairs = [(vector(old), vector(new)) for old, new in reference]
-    report = dict(projects=len(graphs), files=len(inv["files"]), unique=len(unique), success=success,
-                  loho_success=loho_success, projects_without_embeddings=empty_projects, **totals,
-                  max_norm_error=max(errors), pilot_min_cosine=min(float(a @ b) for a, b in pairs),
-                  pilot_max_abs=max(float(np.max(abs(a-b))) for a, b in pairs),
-                  encode_seconds=sum(i["encode_seconds"] for i in unique.values()))
+    report = dict(
+        projects=len(graphs),
+        files=len(inv["files"]),
+        unique=len(unique),
+        success=success,
+        loho_success=loho_success,
+        projects_without_embeddings=empty_projects,
+        **totals,
+        max_norm_error=max(errors),
+        pilot_min_cosine=min(float(a @ b) for a, b in pairs),
+        pilot_max_abs=max(float(np.max(abs(a - b))) for a, b in pairs),
+        encode_seconds=sum(i["encode_seconds"] for i in unique.values()),
+    )
     write_json(PUBLIC / "vector_checks.json", report)
     print(report)
 

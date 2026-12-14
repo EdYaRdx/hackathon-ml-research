@@ -4,6 +4,7 @@
 Готовит аналитическую таблицу, агрегаты и графики. Тексты и отдельные записи
 остаются в data/. Проверка ссылок ограничена выборкой из 16 проектов.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -55,7 +56,9 @@ ANALYTICAL_FIELDS = [
 def read_rows() -> list[dict]:
     """Читает закреплённый JSONL; при отсутствии файла предлагает запустить аудит."""
     if not SOURCE.is_file():
-        raise FileNotFoundError(f"Не найден JSONL закреплённой версии: {SOURCE}. Запустите scripts/data_audit.py")
+        raise FileNotFoundError(
+            f"Не найден JSONL закреплённой версии: {SOURCE}. Запустите scripts/data_audit.py"
+        )
     return read_jsonl(SOURCE)
 
 
@@ -114,7 +117,9 @@ def make_project(row: dict) -> dict:
     # None и пустой текст дают пропуск длины, а не ноль символов.
     description_raw = row.get("description")
     tagline_raw = row.get("tagline")
-    description_missing = description_raw is None or (isinstance(description_raw, str) and not description_raw.strip())
+    description_missing = description_raw is None or (
+        isinstance(description_raw, str) and not description_raw.strip()
+    )
     tagline_missing = tagline_raw is None or (isinstance(tagline_raw, str) and not tagline_raw.strip())
     description = text(description_raw)
     tagline = text(tagline_raw)
@@ -180,26 +185,32 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
         winners = [p for p in subset if p["outcome"] == "winner"]
         non_winners = [p for p in subset if p["outcome"] == "non_winner"]
         counts = Counter(p["outcome"] for p in subset)
-        event_summary.append({
-            "hackathon": event,
-            "projects": len(subset),
-            "winners": counts["winner"],
-            "non_winners": counts["non_winner"],
-            "winner_share": rate(counts["winner"], len(subset)),
-            "github_url_projects": sum(p["github_url_present"] for p in subset),
-            "github_url_share": rate(sum(p["github_url_present"] for p in subset), len(subset)),
-            "readme_records": sum(p["readme_record_present"] for p in subset),
-            "readme_content_projects": sum(p["readme_content_present"] for p in subset),
-            "video_projects": sum(p["video_link_present"] for p in subset),
-            "github_readme_projects": sum(p["github_url_present"] and p["readme_content_present"] for p in subset),
-            "all_three_projects": sum(p["github_readme_video_all"] for p in subset),
-            "mean_technology_count_winner": mean([p["built_with_count"] for p in winners]),
-            "mean_technology_count_non_winner": mean([p["built_with_count"] for p in non_winners]),
-            "median_description_chars_winner": percentile([p["description_chars"] for p in winners], .5),
-            "median_description_chars_non_winner": percentile([p["description_chars"] for p in non_winners], .5),
-            "median_tagline_chars_winner": percentile([p["tagline_chars"] for p in winners], .5),
-            "median_tagline_chars_non_winner": percentile([p["tagline_chars"] for p in non_winners], .5),
-        })
+        event_summary.append(
+            {
+                "hackathon": event,
+                "projects": len(subset),
+                "winners": counts["winner"],
+                "non_winners": counts["non_winner"],
+                "winner_share": rate(counts["winner"], len(subset)),
+                "github_url_projects": sum(p["github_url_present"] for p in subset),
+                "github_url_share": rate(sum(p["github_url_present"] for p in subset), len(subset)),
+                "readme_records": sum(p["readme_record_present"] for p in subset),
+                "readme_content_projects": sum(p["readme_content_present"] for p in subset),
+                "video_projects": sum(p["video_link_present"] for p in subset),
+                "github_readme_projects": sum(
+                    p["github_url_present"] and p["readme_content_present"] for p in subset
+                ),
+                "all_three_projects": sum(p["github_readme_video_all"] for p in subset),
+                "mean_technology_count_winner": mean([p["built_with_count"] for p in winners]),
+                "mean_technology_count_non_winner": mean([p["built_with_count"] for p in non_winners]),
+                "median_description_chars_winner": percentile([p["description_chars"] for p in winners], 0.5),
+                "median_description_chars_non_winner": percentile(
+                    [p["description_chars"] for p in non_winners], 0.5
+                ),
+                "median_tagline_chars_winner": percentile([p["tagline_chars"] for p in winners], 0.5),
+                "median_tagline_chars_non_winner": percentile([p["tagline_chars"] for p in non_winners], 0.5),
+            }
+        )
 
     # Частоты считаются на уровне проектов: повтор тега внутри проекта уже удалён.
     technology_stats = Counter()
@@ -213,34 +224,50 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
     for technology, total in sorted(technology_stats.items(), key=lambda item: (-item[1], item[0])):
         winner_n = technology_by_outcome["winner"][technology]
         non_winner_n = technology_by_outcome["non_winner"][technology]
-        technology_summary.append({
-            "technology": technology,
-            "project_count": total,
-            "winner_projects": winner_n,
-            "non_winner_projects": non_winner_n,
-            "winner_prevalence": rate(winner_n, technology_counts_by_outcome["winner"]),
-            "non_winner_prevalence": rate(non_winner_n, technology_counts_by_outcome["non_winner"]),
-            "prevalence_difference_winner_minus_non_winner": (
-                rate(winner_n, technology_counts_by_outcome["winner"])
-                - rate(non_winner_n, technology_counts_by_outcome["non_winner"])
-            ),
-        })
+        technology_summary.append(
+            {
+                "technology": technology,
+                "project_count": total,
+                "winner_projects": winner_n,
+                "non_winner_projects": non_winner_n,
+                "winner_prevalence": rate(winner_n, technology_counts_by_outcome["winner"]),
+                "non_winner_prevalence": rate(non_winner_n, technology_counts_by_outcome["non_winner"]),
+                "prevalence_difference_winner_minus_non_winner": (
+                    rate(winner_n, technology_counts_by_outcome["winner"])
+                    - rate(non_winner_n, technology_counts_by_outcome["non_winner"])
+                ),
+            }
+        )
 
     # Все восемь комбинаций наличия GitHub, README и видео, включая пустые группы.
     intersection_counts = Counter()
     for project in known:
-        key = (project["github_url_present"], project["readme_content_present"], project["video_link_present"])
+        key = (
+            project["github_url_present"],
+            project["readme_content_present"],
+            project["video_link_present"],
+        )
         intersection_counts[(key, project["outcome"])] += 1
     intersections = []
-    for key in sorted((github, readme, video) for github in (False, True)
-                      for readme in (False, True) for video in (False, True)):
+    for key in sorted(
+        (github, readme, video)
+        for github in (False, True)
+        for readme in (False, True)
+        for video in (False, True)
+    ):
         winner_n = intersection_counts[(key, "winner")]
         non_winner_n = intersection_counts[(key, "non_winner")]
-        intersections.append({
-            "github_url_present": key[0], "readme_content_present": key[1], "video_link_present": key[2],
-            "projects": winner_n + non_winner_n, "winners": winner_n, "non_winners": non_winner_n,
-            "winner_share": rate(winner_n, winner_n + non_winner_n),
-        })
+        intersections.append(
+            {
+                "github_url_present": key[0],
+                "readme_content_present": key[1],
+                "video_link_present": key[2],
+                "projects": winner_n + non_winner_n,
+                "winners": winner_n,
+                "non_winners": non_winner_n,
+                "winner_share": rate(winner_n, winner_n + non_winner_n),
+            }
+        )
 
     # Квантили считаются по наблюдаемым длинам; число пропусков сохраняется отдельно.
     text_summary = []
@@ -249,20 +276,34 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
         for feature in ("description_chars", "description_words", "tagline_chars", "tagline_words"):
             values = [item[feature] for item in subset]
             observed_values = [value for value in values if value is not None]
-            text_summary.append({
-                "outcome": label, "measure": feature, "projects": len(values),
-                "observed": len(observed_values), "missing": len(values) - len(observed_values),
-                "mean": mean(values), "p50": percentile(values, .5), "p75": percentile(values, .75),
-                "p90": percentile(values, .9), "maximum": max(observed_values) if observed_values else None,
-            })
+            text_summary.append(
+                {
+                    "outcome": label,
+                    "measure": feature,
+                    "projects": len(values),
+                    "observed": len(observed_values),
+                    "missing": len(values) - len(observed_values),
+                    "mean": mean(values),
+                    "p50": percentile(values, 0.5),
+                    "p75": percentile(values, 0.75),
+                    "p90": percentile(values, 0.9),
+                    "maximum": max(observed_values) if observed_values else None,
+                }
+            )
 
     github_readme = [p for p in known if p["github_url_present"] and p["readme_content_present"]]
     github_readme_by_event = []
     for event in events:
         subset = [p for p in github_readme if p["hackathon"] == event]
         counts = Counter(p["outcome"] for p in subset)
-        github_readme_by_event.append({"hackathon": event, "projects": len(subset),
-                                       "winners": counts["winner"], "non_winners": counts["non_winner"]})
+        github_readme_by_event.append(
+            {
+                "hackathon": event,
+                "projects": len(subset),
+                "winners": counts["winner"],
+                "non_winners": counts["non_winner"],
+            }
+        )
 
     # Наличие записи README и наличие пригодного текста — разные показатели.
     readme_all = [p for p in projects if p["readme_record_present"]]
@@ -281,22 +322,33 @@ def summarize(rows: list[dict], projects: list[dict]) -> dict:
     readme_any_repo_count = sum(p["readme_any_repo"] for p in projects)
     github_row_total = sum(p["github_url_present"] for p in projects)
     technology_count_distribution = []
-    tech_count_counts = {label: Counter(p["built_with_count"] for p in known_by_outcome[label])
-                         for label in ("winner", "non_winner")}
+    tech_count_counts = {
+        label: Counter(p["built_with_count"] for p in known_by_outcome[label])
+        for label in ("winner", "non_winner")
+    }
     for k in sorted(set(tech_count_counts["winner"]) | set(tech_count_counts["non_winner"])):
-        technology_count_distribution.append({
-            "built_with_count": k,
-            "winner_projects": tech_count_counts["winner"][k],
-            "non_winner_projects": tech_count_counts["non_winner"][k],
-        })
+        technology_count_distribution.append(
+            {
+                "built_with_count": k,
+                "winner_projects": tech_count_counts["winner"][k],
+                "non_winner_projects": tech_count_counts["non_winner"][k],
+            }
+        )
 
     return {
-        "n_source": len(rows), "n_known": len(known), "n_unknown": len(rows) - len(known),
-        "projects": known, "events": event_summary, "technology_summary": technology_summary,
-        "intersections": intersections, "text_summary": text_summary,
-        "github_readme": github_readme, "github_readme_by_event": github_readme_by_event,
+        "n_source": len(rows),
+        "n_known": len(known),
+        "n_unknown": len(rows) - len(known),
+        "projects": known,
+        "events": event_summary,
+        "technology_summary": technology_summary,
+        "intersections": intersections,
+        "text_summary": text_summary,
+        "github_readme": github_readme,
+        "github_readme_by_event": github_readme_by_event,
         "github_projects_source_all": github_row_total,
-        "readme_record_count_all": len(readme_all), "readme_content_count_all": len(readme_nonempty),
+        "readme_record_count_all": len(readme_all),
+        "readme_content_count_all": len(readme_nonempty),
         "readme_any_content_count_all": readme_any_content_count,
         "readme_any_repo_count_all": readme_any_repo_count,
         "empty_readme_records_all": len(empty_readme_records),
@@ -344,7 +396,14 @@ def host_category(url: str, link_type: str) -> str:
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     if link_type == "github":
         return "github.com"
-    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"}:
+    if host in {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com",
+    }:
         return "youtube"
     if host in {"vimeo.com", "www.vimeo.com", "player.vimeo.com"}:
         return "vimeo"
@@ -354,16 +413,25 @@ def host_category(url: str, link_type: str) -> str:
 def check_one_url(url: str, link_type: str, project: dict) -> dict:
     """Проверяет ответ на один HEAD-запрос, не скачивая содержимое ресурса."""
     parsed = urllib.parse.urlsplit(url)
-    record = {"project_id": project["project_id"], "hackathon": project["hackathon"],
-              "outcome": project["outcome"], "link_type": link_type,
-              "host_category": host_category(url, link_type), "status": "not_checked"}
+    record = {
+        "project_id": project["project_id"],
+        "hackathon": project["hackathon"],
+        "outcome": project["outcome"],
+        "link_type": link_type,
+        "host_category": host_category(url, link_type),
+        "status": "not_checked",
+    }
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         record["status"] = "invalid_url"
         return record
-    req = urllib.request.Request(url, method="HEAD", headers={
-        "User-Agent": "hackathon-ml-coursework-eda/1.0",
-        "Accept": "*/*",
-    })
+    req = urllib.request.Request(
+        url,
+        method="HEAD",
+        headers={
+            "User-Agent": "hackathon-ml-coursework-eda/1.0",
+            "Accept": "*/*",
+        },
+    )
     try:
         with urllib.request.urlopen(req, timeout=15) as response:
             record["status"] = f"http_{response.status}"
@@ -391,7 +459,11 @@ def perform_link_checks(projects: list[dict], refresh: bool, skip: bool) -> tupl
         if LINK_SUMMARY_CSV.exists():
             with LINK_SUMMARY_CSV.open(newline="", encoding="utf-8-sig") as f:
                 checks = [
-                    {"link_type": row["link_type"], "host_category": row["host_category"], "status": row["status"]}
+                    {
+                        "link_type": row["link_type"],
+                        "host_category": row["host_category"],
+                        "status": row["status"],
+                    }
                     for row in csv.DictReader(f)
                     for _ in range(int(row["checks"]))
                 ]
@@ -410,15 +482,23 @@ def perform_link_checks(projects: list[dict], refresh: bool, skip: bool) -> tupl
                 time.sleep(REQUEST_DELAY_SECONDS)
             checks.append(check_one_url(url, link_type, project))
     LINK_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    LINK_CACHE.write_text(json.dumps({"revision": REVISION, "sample_projects": len(sample), "checks": checks},
-                                     ensure_ascii=False, indent=2), encoding="utf-8")
+    LINK_CACHE.write_text(
+        json.dumps(
+            {"revision": REVISION, "sample_projects": len(sample), "checks": checks},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return checks, len(sample)
 
 
 def summarize_link_checks(checks: list[dict]) -> list[dict]:
     counts = Counter((item["link_type"], item["host_category"], item["status"]) for item in checks)
-    return [{"link_type": kind, "host_category": host, "status": status, "checks": count}
-            for (kind, host, status), count in sorted(counts.items())]
+    return [
+        {"link_type": kind, "host_category": host, "status": status, "checks": count}
+        for (kind, host, status), count in sorted(counts.items())
+    ]
 
 
 def feature_inventory(summary: dict) -> dict:
@@ -428,9 +508,15 @@ def feature_inventory(summary: dict) -> dict:
     missing_built_with = sum(project["source"].get("built_with") is None for project in known_projects)
     missing_description = sum(project["description_chars"] is None for project in known_projects)
     missing_tagline = sum(project["tagline_chars"] is None for project in known_projects)
-    pattern = re.compile(r"\b(winner|winning|won|award(?:ed)?|prize|first place|second place|third place|finalist)\b", re.I)
+    pattern = re.compile(
+        r"\b(winner|winning|won|award(?:ed)?|prize|first place|second place|third place|finalist)\b", re.I
+    )
     lexical_description = sum(
-        bool(pattern.search(" ".join(text(p["source"].get(key)) for key in ("title", "tagline", "description"))))
+        bool(
+            pattern.search(
+                " ".join(text(p["source"].get(key)) for key in ("title", "tagline", "description"))
+            )
+        )
         for p in summary["projects"]
     )
     lexical_readme = sum(
@@ -458,13 +544,17 @@ def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
 
 def svg_text(x: float, y: float, value: str, cls: str = "", size: int = 14, anchor: str = "start") -> str:
     safe = html.escape(str(value), quote=True)
-    return f'<text x="{x:.1f}" y="{y:.1f}" class="{cls}" font-size="{size}" text-anchor="{anchor}">{safe}</text>'
+    return (
+        f'<text x="{x:.1f}" y="{y:.1f}" class="{cls}" font-size="{size}" text-anchor="{anchor}">{safe}</text>'
+    )
 
 
 def write_svg(path: Path, width: int, height: int, title: str, body: str) -> None:
     style = "text{font-family:system-ui,sans-serif;fill:#111827;paint-order:stroke;stroke:#fff;stroke-width:2px;stroke-linejoin:round}.muted{fill:#64748b}.winner{fill:#2563eb}.nonwinner{fill:#d97706}.axis{stroke:#94a3b8;stroke-width:1}.track{fill:#cbd5e1;opacity:.45}"
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(title, quote=True)}">'
-           f'<style>{style}</style>{svg_text(24, 30, title, size=20)}{body}</svg>')
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(title, quote=True)}">'
+        f"<style>{style}</style>{svg_text(24, 30, title, size=20)}{body}</svg>"
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(svg, encoding="utf-8")
 
@@ -477,40 +567,103 @@ def chart_events(events: list[dict]) -> None:
         share = row["winner_share"] or 0
         body.append(svg_text(x0 - 14, y + 5, row["hackathon"], "", 13, "end"))
         body.append(f'<rect x="{x0}" y="{y - 10}" width="{chart_w}" height="17" rx="4" class="track"/>')
-        body.append(f'<rect x="{x0}" y="{y - 10}" width="{chart_w * share / .35:.1f}" height="17" rx="4" class="winner"/>')
-        body.append(svg_text(x0 + chart_w + 12, y + 5, f"{share:.1%}  ({row['winners']}/{row['projects']})", "", 13))
-    body.append(svg_text(x0, height - 20, "На момент сбора итоги HackTech 2026 ещё не были опубликованы.", "muted", 12))
-    write_svg(EDA_RESULTS / "eda_event_winner_share.svg", width, height, "Доля победителей по хакатонам", "".join(body))
+        body.append(
+            f'<rect x="{x0}" y="{y - 10}" width="{chart_w * share / 0.35:.1f}" height="17" rx="4" class="winner"/>'
+        )
+        body.append(
+            svg_text(x0 + chart_w + 12, y + 5, f"{share:.1%}  ({row['winners']}/{row['projects']})", "", 13)
+        )
+    body.append(
+        svg_text(
+            x0, height - 20, "На момент сбора итоги HackTech 2026 ещё не были опубликованы.", "muted", 12
+        )
+    )
+    write_svg(
+        EDA_RESULTS / "eda_event_winner_share.svg",
+        width,
+        height,
+        "Доля победителей по хакатонам",
+        "".join(body),
+    )
 
 
 def chart_technologies(technology_summary: list[dict], total_known: int) -> None:
     top = technology_summary[:12]
     width, height, x0, chart_w = 980, 130 + 38 * len(top), 250, 420
-    body = [svg_text(x0, 60, "Доля проектов с тегом внутри каждого класса", "muted", 13),
-            svg_text(x0, 82, "Победители", "winner", 12), svg_text(x0 + 100, 82, "Остальные", "nonwinner", 12)]
+    body = [
+        svg_text(x0, 60, "Доля проектов с тегом внутри каждого класса", "muted", 13),
+        svg_text(x0, 82, "Победители", "winner", 12),
+        svg_text(x0 + 100, 82, "Остальные", "nonwinner", 12),
+    ]
     for i, row in enumerate(top):
         y = 110 + i * 38
         win_rate, non_rate = row["winner_prevalence"], row["non_winner_prevalence"]
         body.append(svg_text(x0 - 14, y + 7, row["technology"], "", 13, "end"))
-        body.append(f'<rect x="{x0}" y="{y - 7}" width="{chart_w * win_rate / .8:.1f}" height="11" rx="3" class="winner"/>')
-        body.append(f'<rect x="{x0}" y="{y + 7}" width="{chart_w * non_rate / .8:.1f}" height="11" rx="3" class="nonwinner"/>')
-        body.append(svg_text(x0 + chart_w + 10, y + 3, f"Победители {win_rate:.1%}, n={row['winner_projects']}", "muted", 11))
-        body.append(svg_text(x0 + chart_w + 10, y + 17, f"Остальные {non_rate:.1%}, n={row['non_winner_projects']}", "muted", 11))
+        body.append(
+            f'<rect x="{x0}" y="{y - 7}" width="{chart_w * win_rate / 0.8:.1f}" height="11" rx="3" class="winner"/>'
+        )
+        body.append(
+            f'<rect x="{x0}" y="{y + 7}" width="{chart_w * non_rate / 0.8:.1f}" height="11" rx="3" class="nonwinner"/>'
+        )
+        body.append(
+            svg_text(
+                x0 + chart_w + 10,
+                y + 3,
+                f"Победители {win_rate:.1%}, n={row['winner_projects']}",
+                "muted",
+                11,
+            )
+        )
+        body.append(
+            svg_text(
+                x0 + chart_w + 10,
+                y + 17,
+                f"Остальные {non_rate:.1%}, n={row['non_winner_projects']}",
+                "muted",
+                11,
+            )
+        )
     body.append(svg_text(x0, height - 14, f"Самые частые теги среди {total_known} проектов.", "muted", 12))
-    write_svg(EDA_RESULTS / "eda_top_technologies.svg", width, height, "Распространённость технологий по классам", "".join(body))
+    write_svg(
+        EDA_RESULTS / "eda_top_technologies.svg",
+        width,
+        height,
+        "Распространённость технологий по классам",
+        "".join(body),
+    )
 
 
 def chart_availability(intersections: list[dict]) -> None:
-    ordered = sorted(intersections, key=lambda r: (r["projects"], r["github_url_present"], r["readme_content_present"], r["video_link_present"]))
+    ordered = sorted(
+        intersections,
+        key=lambda r: (
+            r["projects"],
+            r["github_url_present"],
+            r["readme_content_present"],
+            r["video_link_present"],
+        ),
+    )
     width, height, x0, chart_w, row_h = 940, 80 + 35 * len(ordered), 270, 460, 35
     body = [svg_text(x0, 60, "Число проектов по сочетаниям материалов", "muted", 13)]
     for i, row in enumerate(ordered):
         label = f"GitHub {'+' if row['github_url_present'] else '−'} / README {'+' if row['readme_content_present'] else '−'} / Видео {'+' if row['video_link_present'] else '−'}"
         y = 91 + i * row_h
         body.append(svg_text(x0 - 14, y + 5, label, "", 13, "end"))
-        body.append(f'<rect x="{x0}" y="{y - 9}" width="{chart_w * row["projects"] / max(1, max(x["projects"] for x in ordered)):.1f}" height="18" rx="4" class="track"/>')
-        body.append(svg_text(x0 + chart_w + 12, y + 5, f"{row['projects']} (победители {row['winners']}, остальные {row['non_winners']})", "", 12))
-    write_svg(EDA_RESULTS / "eda_link_coverage.svg", width, height, "Доступность ссылок и материалов", "".join(body))
+        body.append(
+            f'<rect x="{x0}" y="{y - 9}" width="{chart_w * row["projects"] / max(1, max(x["projects"] for x in ordered)):.1f}" height="18" rx="4" class="track"/>'
+        )
+        body.append(
+            svg_text(
+                x0 + chart_w + 12,
+                y + 5,
+                f"{row['projects']} (победители {row['winners']}, остальные {row['non_winners']})",
+                "",
+                12,
+            )
+        )
+    write_svg(
+        EDA_RESULTS / "eda_link_coverage.svg", width, height, "Доступность ссылок и материалов", "".join(body)
+    )
 
 
 def chart_lengths(text_summary: list[dict]) -> None:
@@ -525,15 +678,39 @@ def chart_lengths(text_summary: list[dict]) -> None:
         label = f"{measure} / {outcome_label}"
         barcls = "winner" if row["outcome"] == "winner" else "nonwinner"
         body.append(svg_text(x0 - 14, y + 5, label, "", 13, "end"))
-        body.append(f'<rect x="{x0}" y="{y - 9}" width="{chart_w * (row["p50"] or 0) / maxval:.1f}" height="18" rx="4" class="{barcls}"/>')
-        body.append(svg_text(x0 + chart_w + 12, y + 5, f"p50={row['p50']}  p90={row['p90']}  наблюдений={row['observed']}", "", 12))
-    write_svg(EDA_RESULTS / "eda_text_lengths.svg", width, height, "Длина описания и слогана по классам", "".join(body))
+        body.append(
+            f'<rect x="{x0}" y="{y - 9}" width="{chart_w * (row["p50"] or 0) / maxval:.1f}" height="18" rx="4" class="{barcls}"/>'
+        )
+        body.append(
+            svg_text(
+                x0 + chart_w + 12,
+                y + 5,
+                f"p50={row['p50']}  p90={row['p90']}  наблюдений={row['observed']}",
+                "",
+                12,
+            )
+        )
+    write_svg(
+        EDA_RESULTS / "eda_text_lengths.svg",
+        width,
+        height,
+        "Длина описания и слогана по классам",
+        "".join(body),
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh-link-checks", action="store_true", help="повторить HEAD-проверки той же выборки из 16 проектов")
-    parser.add_argument("--skip-link-checks", action="store_true", help="не отправлять HTTP-запросы; использовать имеющийся кэш")
+    parser.add_argument(
+        "--refresh-link-checks",
+        action="store_true",
+        help="повторить HEAD-проверки той же выборки из 16 проектов",
+    )
+    parser.add_argument(
+        "--skip-link-checks",
+        action="store_true",
+        help="не отправлять HTTP-запросы; использовать имеющийся кэш",
+    )
     args = parser.parse_args()
     raw = read_rows()
     projects_all = [make_project(row) for row in raw]
@@ -552,35 +729,66 @@ def main() -> int:
     write_csv(EDA_RESULTS / "eda_event_summary.csv", summary["events"], event_fields)
     tech_fields = list(summary["technology_summary"][0])
     write_csv(EDA_RESULTS / "eda_technology_summary.csv", summary["technology_summary"], tech_fields)
-    write_csv(EDA_RESULTS / "eda_technology_count_distribution.csv", summary["technology_count_distribution"],
-              ["built_with_count", "winner_projects", "non_winner_projects"])
-    write_csv(EDA_RESULTS / "eda_availability_intersections.csv", summary["intersections"],
-              ["github_url_present", "readme_content_present", "video_link_present", "projects", "winners", "non_winners", "winner_share"])
-    write_csv(EDA_RESULTS / "eda_text_length_summary.csv", summary["text_summary"],
-              ["outcome", "measure", "projects", "observed", "missing", "mean", "p50", "p75", "p90", "maximum"])
-    write_csv(EDA_RESULTS / "eda_github_readme_by_event.csv", summary["github_readme_by_event"],
-              ["hackathon", "projects", "winners", "non_winners"])
+    write_csv(
+        EDA_RESULTS / "eda_technology_count_distribution.csv",
+        summary["technology_count_distribution"],
+        ["built_with_count", "winner_projects", "non_winner_projects"],
+    )
+    write_csv(
+        EDA_RESULTS / "eda_availability_intersections.csv",
+        summary["intersections"],
+        [
+            "github_url_present",
+            "readme_content_present",
+            "video_link_present",
+            "projects",
+            "winners",
+            "non_winners",
+            "winner_share",
+        ],
+    )
+    write_csv(
+        EDA_RESULTS / "eda_text_length_summary.csv",
+        summary["text_summary"],
+        ["outcome", "measure", "projects", "observed", "missing", "mean", "p50", "p75", "p90", "maximum"],
+    )
+    write_csv(
+        EDA_RESULTS / "eda_github_readme_by_event.csv",
+        summary["github_readme_by_event"],
+        ["hackathon", "projects", "winners", "non_winners"],
+    )
 
     checks, sample_n = perform_link_checks(projects, args.refresh_link_checks, args.skip_link_checks)
-    write_csv(LINK_SUMMARY_CSV, summarize_link_checks(checks),
-              ["link_type", "host_category", "status", "checks"])
+    write_csv(
+        LINK_SUMMARY_CSV, summarize_link_checks(checks), ["link_type", "host_category", "status", "checks"]
+    )
 
     chart_events(summary["events"])
     chart_technologies(summary["technology_summary"], summary["n_known"])
     chart_availability(summary["intersections"])
     chart_lengths(summary["text_summary"])
-    print(json.dumps({
-        "revision": REVISION, "source_rows": len(raw), "analytical_projects": len(projects),
-        "winners": sum(p["outcome"] == "winner" for p in projects),
-        "non_winners": sum(p["outcome"] == "non_winner" for p in projects),
-        "events": len(summary["events"]), "github_readme_projects": len(summary["github_readme"]),
-        "readme_records_all": summary["readme_record_count_all"],
-        "readme_content_all": summary["readme_content_count_all"],
-        "empty_readme_records_all": summary["empty_readme_records_all"],
-        "link_sample_projects": sample_n, "link_checks": len(checks),
-        "feature_checks": feature_inventory(summary),
-        "results": str(EDA_RESULTS),
-    }, ensure_ascii=False, indent=2))
+    print(
+        json.dumps(
+            {
+                "revision": REVISION,
+                "source_rows": len(raw),
+                "analytical_projects": len(projects),
+                "winners": sum(p["outcome"] == "winner" for p in projects),
+                "non_winners": sum(p["outcome"] == "non_winner" for p in projects),
+                "events": len(summary["events"]),
+                "github_readme_projects": len(summary["github_readme"]),
+                "readme_records_all": summary["readme_record_count_all"],
+                "readme_content_all": summary["readme_content_count_all"],
+                "empty_readme_records_all": summary["empty_readme_records_all"],
+                "link_sample_projects": sample_n,
+                "link_checks": len(checks),
+                "feature_checks": feature_inventory(summary),
+                "results": str(EDA_RESULTS),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     return 0
 
 

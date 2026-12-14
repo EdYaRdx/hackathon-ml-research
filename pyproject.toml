@@ -6,10 +6,66 @@ build-backend = "setuptools.build_meta"
 name = "hackathon-ml"
 version = "0.1.0"
 description = "Учебное исследование характеристик хакатонных проектов"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
+dependencies = ["numpy==2.5.4", "pandas==3.1.1", "scikit-learn==1.9.1"]
+
+[project.scripts]
+hackathon-ml = "hackathon_ml.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "integration: проверка установленного CLI, изолированного ядра или нескольких компонентов",
+    "cuda: проверка, требующая доступную CUDA",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+force-exclude = true
+include = ["*.py", "pyproject.toml"]
+extend-exclude = ["data", ".venv*", "requirements/archive"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Байты A1/A2 участвуют в исторических SHA; оформление здесь намеренно сохранено.
+"scripts/graph_corpus.py" = ["I001", "F401", "UP017"]
+"scripts/graph_corpus_inputs.py" = ["I001"]
+"scripts/graph_features.py" = ["I001"]
+"scripts/graph_source_recovery.py" = ["I001", "F401"]
+"scripts/graph_warning_recheck.py" = ["I001"]
+"scripts/graphify_worker.py" = ["I001"]
+# Необязательные Torch/парсеры проверяются до импорта зависимых тестируемых модулей.
+"tests/test_gnn.py" = ["E402"]
+"tests/test_graph_a4.py" = ["E402"]
+"tests/test_graphify_symbol_pyg.py" = ["E402"]
+"tests/test_reproducibility_guards.py" = ["E402"]
+# iteration используется после цикла для n_iter_: предупреждение B007 здесь ложно.
+"src/hackathon_ml/logistic_regression.py" = ["B007"]
+
+[tool.ruff.format]
+exclude = [
+    "scripts/graph_corpus.py", "scripts/graph_corpus_inputs.py", "scripts/graph_features.py",
+    "scripts/graph_source_recovery.py", "scripts/graph_warning_recheck.py", "scripts/graphify_worker.py",
+]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/hackathon_ml/logistic_regression.py"]
+follow_imports = "silent"
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.coverage.run]
+branch = true
+source = ["src/hackathon_ml", "scripts", "experiments"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

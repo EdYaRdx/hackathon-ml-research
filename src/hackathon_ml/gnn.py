@@ -1,12 +1,15 @@
 """Сопоставимые графовые классификаторы с передачей сообщений и без неё."""
+
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
 import math
+from collections.abc import Iterable, Iterator
 
+import numpy as np
 import torch
 from torch import Tensor, nn
 from torch_geometric.data import Data
+from torch_geometric.loader import DataLoader
 from torch_geometric.nn import GINConv, global_mean_pool
 
 HIDDEN_DIM = 32
@@ -75,7 +78,9 @@ def fit_graph_model(
             loss = loss_fn(logits, labels)
             value = loss.item()
             if not math.isfinite(value):
-                raise FloatingPointError("Функция потерь при обучении графовой модели приняла неконечное значение")
+                raise FloatingPointError(
+                    "Функция потерь при обучении графовой модели приняла неконечное значение"
+                )
             loss.backward()
             optimizer.step()
             # Учитываем размер пакета, чтобы каждый проект имел одинаковый вес.
@@ -85,3 +90,39 @@ def fit_graph_model(
             raise ValueError("В каждой эпохе нужен хотя бы один обучающий граф")
         curve.append(total / samples)
     return curve
+
+
+@torch.inference_mode()
+def predict_graph_probabilities(model: GraphClassifier, graphs: list[Data], batch_size: int) -> np.ndarray:
+    """Возвращает N вероятностей для исторического CPU-протокола в порядке графов."""
+    model.eval()
+    return torch.cat([model(batch).sigmoid() for batch in DataLoader(graphs, batch_size=batch_size)]).numpy()
+
+
+def build_graph_model(method: str, seed: int, n_features: int, tabular_dim: int) -> GraphClassifier:
+    """Создаёт модель D, сохраняя порядок инициализации и состояние генератора."""
+    torch.manual_seed(seed)
+    if method == "gin_tabular":
+        return GraphClassifier(n_features, tabular_dim=tabular_dim)
+    gin = GraphClassifier(n_features)
+    if method != "pooling":
+        return gin
+    pooling = GraphClassifier(n_features, message_passing=False)
+    pooling.first.load_state_dict(gin.first.nn.state_dict())
+    pooling.second.load_state_dict(gin.second.nn.state_dict())
+    pooling.output.load_state_dict(gin.output.state_dict())
+    return pooling
+
+
+def paired_graph_models(
+    seed: int, n_features: int, tabular_dim: int
+) -> tuple[GraphClassifier, GraphClassifier]:
+    """Одинаковые веса двух сетей; различается только передача сообщений."""
+    torch.manual_seed(seed)
+    # Обе сети создаются даже при выборе одной: это часть порядка генерации A4.
+    gin = GraphClassifier(n_features, tabular_dim=tabular_dim)
+    pooling = GraphClassifier(n_features, message_passing=False, tabular_dim=tabular_dim)
+    pooling.first.load_state_dict(gin.first.nn.state_dict())
+    pooling.second.load_state_dict(gin.second.nn.state_dict())
+    pooling.output.load_state_dict(gin.output.state_dict())
+    return gin, pooling

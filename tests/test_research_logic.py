@@ -1,4 +1,5 @@
 """Проверки ключевой логики на небольших синтетических данных без сети."""
+
 import json
 from functools import partial
 
@@ -6,8 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hackathon_ml.data.snapshot import known_outcome, read_jsonl
 from hackathon_ml.data import baseline
+from hackathon_ml.data.snapshot import known_outcome, read_jsonl
 from hackathon_ml.evaluation.metrics import classification_metrics
 from hackathon_ml.evaluation.splits import split_event
 from hackathon_ml.features.technology import encode_technology_fold, normalize_and_screen_tags
@@ -23,10 +24,16 @@ def test_normalization_deduplicates_and_screens_outcome_words():
     assert normalize_and_screen_tags(None) == ((), (), 0, 0)
 
 
-@pytest.mark.parametrize("changes", [
-    {"hackathon": "hacktech-by-caltech-2026"},
-    {"results": None}, {"results": "  "}, {"is_winner": None}, {"is_winner": 0},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"hackathon": "hacktech-by-caltech-2026"},
+        {"results": None},
+        {"results": "  "},
+        {"is_winner": None},
+        {"is_winner": 0},
+    ],
+)
 def test_unknown_outcome_is_not_a_negative_label(changes):
     row = {"hackathon": "event-a", "results": "submitted", "is_winner": False}
     assert known_outcome(row) == "non_winner"
@@ -48,15 +55,20 @@ def test_baseline_loader_rejects_source_mismatches(tmp_path, monkeypatch, column
     # Подмены сохраняют число строк и победителей, а перестановка событий — их состав.
     source = tmp_path / "sample.jsonl"
     records = [
-        {"project_id": "p0", "hackathon": "a", "built_with": ["Python"],
-         "results": "prize", "is_winner": True},
-        {"project_id": "p1", "hackathon": "b", "built_with": [],
-         "results": "submitted", "is_winner": False},
+        {
+            "project_id": "p0",
+            "hackathon": "a",
+            "built_with": ["Python"],
+            "results": "prize",
+            "is_winner": True,
+        },
+        {"project_id": "p1", "hackathon": "b", "built_with": [], "results": "submitted", "is_winner": False},
         {"project_id": "p2", "hackathon": "hacktech-by-caltech-2026", "built_with": []},
     ]
     source.write_text("\n".join(json.dumps(row) for row in records), encoding="utf-8")
-    table = pd.DataFrame({"project_id": ["p0", "p1"], "hackathon": ["a", "b"],
-                          "outcome": ["winner", "non_winner"]})
+    table = pd.DataFrame(
+        {"project_id": ["p0", "p1"], "hackathon": ["a", "b"], "outcome": ["winner", "non_winner"]}
+    )
     analytical = tmp_path / "analytical.csv"
     table.to_csv(analytical, index=False)
     monkeypatch.setattr(baseline, "EXPECTED_ROWS", 2)
@@ -76,11 +88,13 @@ def test_baseline_loader_rejects_source_mismatches(tmp_path, monkeypatch, column
 
 
 def test_event_splits_are_disjoint_and_cover_each_project_once():
-    data = pd.DataFrame({
-        "project_id": ["a0", "a1", "b0", "b1", "c0", "c1"],
-        "hackathon": ["a", "a", "b", "b", "c", "c"],
-        "is_winner": [0, 1, 0, 1, 0, 1],
-    })
+    data = pd.DataFrame(
+        {
+            "project_id": ["a0", "a1", "b0", "b1", "c0", "c1"],
+            "hackathon": ["a", "a", "b", "b", "c", "c"],
+            "is_winner": [0, 1, 0, 1, 0, 1],
+        }
+    )
     heldout_ids = []
     for event in sorted(data.hackathon.unique()):
         train, test = split_event(data, event)
@@ -95,16 +109,20 @@ def test_event_splits_are_disjoint_and_cover_each_project_once():
 
 
 def test_encoding_uses_train_vocabulary_and_train_scaler_only():
-    train = pd.DataFrame({
-        "technology_tags": [("python",), ("python", "react")],
-        "technology_count": [1, 2],
-        "is_winner": [0, 1],  # Целевая метка не должна попасть в X.
-    })
-    test = pd.DataFrame({
-        "technology_tags": [("react", "unseen", "other"), ()],
-        "technology_count": [3, 0],
-        "is_winner": [1, 0],
-    })
+    train = pd.DataFrame(
+        {
+            "technology_tags": [("python",), ("python", "react")],
+            "technology_count": [1, 2],
+            "is_winner": [0, 1],  # Целевая метка не должна попасть в X.
+        }
+    )
+    test = pd.DataFrame(
+        {
+            "technology_tags": [("react", "unseen", "other"), ()],
+            "technology_count": [3, 0],
+            "is_winner": [1, 0],
+        }
+    )
     x_train, x_test, encoder, unseen = encode_technology_fold(train, test)
     assert list(encoder.classes_) == ["python", "react"]
     assert unseen == [2, 0]
@@ -119,7 +137,12 @@ def test_metrics_use_scores_for_ap_and_decisions_for_confusion_counts():
     y = np.array([1, 0, 1, 0])
     scores = np.array([0.9, 0.8, 0.4, 0.1])
     result = classification_metrics(y, (scores >= 0.5).astype(int), scores)
-    assert (result["true_positive"], result["false_positive"], result["false_negative"], result["true_negative"]) == (1, 1, 1, 1)
+    assert (
+        result["true_positive"],
+        result["false_positive"],
+        result["false_negative"],
+        result["true_negative"],
+    ) == (1, 1, 1, 1)
     assert result["precision"] == result["recall"] == result["f1"] == 0.5
     assert result["average_precision"] == pytest.approx((1 + 2 / 3) / 2)
     no_positives = classification_metrics(y, np.zeros(4, dtype=int), scores)

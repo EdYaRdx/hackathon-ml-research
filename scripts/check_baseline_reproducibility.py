@@ -4,14 +4,15 @@
 Данные не скачиваются. Для дробных столбцов atol=rtol=1e-10; остальные
 столбцы должны совпадать точно. Отсутствие локальных данных — ошибка.
 """
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -26,10 +27,18 @@ def main() -> None:
         output = Path(temporary)
         try:
             subprocess.run(
-                [sys.executable, str(ROOT / "experiments" / "technology_baseline.py"),
-                 "--output-dir", str(output)],
-                cwd=ROOT, check=True, capture_output=True, text=True,
-                encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"},
+                [
+                    sys.executable,
+                    str(ROOT / "experiments" / "technology_baseline.py"),
+                    "--output-dir",
+                    str(output),
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={**os.environ, "PYTHONUTF8": "1"},
             )
         except subprocess.CalledProcessError as error:
             raise SystemExit(error.stderr or error.stdout) from error
@@ -46,8 +55,9 @@ def main() -> None:
             floating = list(expected.select_dtypes(include="floating").columns)
             exact = [column for column in expected if column not in floating]
             assert_frame_equal(actual[exact], expected[exact], check_exact=True)
-            np.testing.assert_allclose(actual[floating], expected[floating],
-                                       atol=TOLERANCE, rtol=TOLERANCE, equal_nan=True)
+            np.testing.assert_allclose(
+                actual[floating], expected[floating], atol=TOLERANCE, rtol=TOLERANCE, equal_nan=True
+            )
             checked.append(saved.name)
         result = pd.read_csv(output / "results/baseline/technology_baseline_results.csv")
         macro = result.groupby("model")["average_precision"].mean()
@@ -60,9 +70,19 @@ def main() -> None:
                 "recall": float(tp / (tp + fn)),
                 "f1": float(2 * tp / (2 * tp + fp + fn)),
             }
-        print(json.dumps({"status": "PASS", "csvs": checked,
-                          "atol": TOLERANCE, "rtol": TOLERANCE,
-                          "macro_ap": macro.to_dict(), "pooled": pooled}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "status": "PASS",
+                    "csvs": checked,
+                    "atol": TOLERANCE,
+                    "rtol": TOLERANCE,
+                    "macro_ap": macro.to_dict(),
+                    "pooled": pooled,
+                },
+                indent=2,
+            )
+        )
 
 
 if __name__ == "__main__":

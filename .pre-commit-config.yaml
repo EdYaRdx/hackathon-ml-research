@@ -1,0 +1,14 @@
+# Локальные инструменты из requirements-dev.txt, без дополнительных сред и сетевых загрузок.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff — проверка Python
+        entry: python -m ruff check
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: Ruff — единое оформление
+        entry: python -m ruff format --check
+        language: system
+        types: [python]

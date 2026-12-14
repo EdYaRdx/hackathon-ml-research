@@ -1,7 +1,9 @@
 """Нормализация тегов технологий и кодирование признаков для логистической регрессии."""
+
 from __future__ import annotations
 
 import re
+
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import MultiLabelBinarizer, StandardScaler
@@ -41,7 +43,9 @@ def normalize_and_screen_tags(value) -> tuple[tuple[str, ...], tuple[str, ...], 
     return technologies, suspicious, non_string, punctuation_only
 
 
-def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, MultiLabelBinarizer, list[int]]:
+def encode_technology_fold(
+    train: pd.DataFrame, test: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray, MultiLabelBinarizer, list[int]]:
     """Строит матрицы признаков, словарь и счётчики неизвестных тегов тестовой выборки."""
     # Словарь строится только по обучающей выборке. Плотная матрица требует O(NV) памяти:
     # N — число проектов, V — число технологий обучающей выборки.
@@ -50,8 +54,7 @@ def encode_technology_fold(train: pd.DataFrame, test: pd.DataFrame) -> tuple[np.
     training_vocabulary = set(encoder.classes_)
     # Для неизвестных тестовых тегов нет столбцов, но technology_count их учитывает.
     test_tags_seen_in_train = [
-        tuple(tag for tag in tags if tag in training_vocabulary)
-        for tags in test["technology_tags"]
+        tuple(tag for tag in tags if tag in training_vocabulary) for tags in test["technology_tags"]
     ]
     x_test_tags = encoder.transform(test_tags_seen_in_train)
     unseen_counts = [sum(tag not in training_vocabulary for tag in tags) for tags in test["technology_tags"]]

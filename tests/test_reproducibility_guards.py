@@ -1,11 +1,12 @@
 """Регрессии полноты прогнозов, версий рецептов и проверок без GPU и сети."""
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -16,15 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "experiments"))
 
+import graph_a4_embeddings as embeddings
 from experiment_recipe import DEPENDENCIES, build_recipe, validate_recipe
 from graph_exploratory_results import validate_predictions, write_results
-import graph_a4_embeddings as embeddings
 
 
 def prediction_fixture():
     labels = pd.Series([0, 1, 0, 1], index=list("abcd"))
-    folds = [{"heldout_event": "one", "train_ids": list("cd"), "test_ids": list("ab")},
-             {"heldout_event": "two", "train_ids": list("ab"), "test_ids": list("cd")}]
+    folds = [
+        {"heldout_event": "one", "train_ids": list("cd"), "test_ids": list("ab")},
+        {"heldout_event": "two", "train_ids": list("ab"), "test_ids": list("cd")},
+    ]
     runs = {"dummy": ("fixed",), "gin": ("7", "17", "29"), "gin_test_no_edges": ("7", "17", "29")}
     rows = []
     for model, seeds in runs.items():
@@ -35,8 +38,17 @@ def prediction_fixture():
                         continue
                     for pid in fold[f"{split}_ids"]:
                         y = int(labels[pid])
-                        rows.append((model, fold["heldout_event"], seed, split, pid, y,
-                                     .25 if model == "dummy" else .2 + .5 * y))
+                        rows.append(
+                            (
+                                model,
+                                fold["heldout_event"],
+                                seed,
+                                split,
+                                pid,
+                                y,
+                                0.25 if model == "dummy" else 0.2 + 0.5 * y,
+                            )
+                        )
     frame = pd.DataFrame(rows, columns=["model", "event", "seed", "split", "project_id", "label", "score"])
     return frame, folds, labels, runs
 
@@ -49,9 +61,13 @@ def validate(raw, folds, labels, runs):
 def test_missing_prediction_groups_are_rejected(missing):
     raw, folds, labels, runs = prediction_fixture()
     validate(raw, folds, labels, runs)
-    masks = {"seed": (raw.model == "gin") & (raw.seed == "17"),
-             "model": raw.model == "gin", "fold": raw.event == "two",
-             "split": raw.split == "train", "diagnostic": raw.model == "gin_test_no_edges"}
+    masks = {
+        "seed": (raw.model == "gin") & (raw.seed == "17"),
+        "model": raw.model == "gin",
+        "fold": raw.event == "two",
+        "split": raw.split == "train",
+        "diagnostic": raw.model == "gin_test_no_edges",
+    }
     with pytest.raises(ValueError, match="Неполный набор групп"):
         validate(raw.loc[~masks[missing]], folds, labels, runs)
 
@@ -79,11 +95,20 @@ def test_historical_predictions_keep_defined_aggregates(tmp_path):
     """Исторический формат строк сохраняет AP, ансамблирование и бинарные метрики."""
     raw, folds, labels, runs = prediction_fixture()
     with patch("graph_exploratory_results.learning_plot"):
-        write_results(tmp_path, raw, pd.DataFrame(), pd.DataFrame(), .5,
-                      folds=folds, labels=labels, expected_runs=runs, test_only=("gin_test_no_edges",))
+        write_results(
+            tmp_path,
+            raw,
+            pd.DataFrame(),
+            pd.DataFrame(),
+            0.5,
+            folds=folds,
+            labels=labels,
+            expected_runs=runs,
+            test_only=("gin_test_no_edges",),
+        )
     summary = pd.read_csv(tmp_path / "summary.csv").set_index("model")
-    assert summary.loc["dummy", "macro_test_ap"] == .5
-    assert summary.loc["dummy", "macro_train_ap"] == .5
+    assert summary.loc["dummy", "macro_test_ap"] == 0.5
+    assert summary.loc["dummy", "macro_train_ap"] == 0.5
     assert summary.loc["gin", "macro_test_ap"] == 1
     assert summary.loc["gin", "macro_train_ap"] == 1
     assert summary.loc["gin", "runs"] == 3
@@ -105,10 +130,15 @@ def test_imported_dependency_changes_recipe(tmp_path, stage):
         validate_recipe(plan, stage, root=tmp_path)
 
 
-@pytest.mark.parametrize("stage,path", [
-    ("D", "results/graph_exploratory/run.json"), ("D2", "results/graph_d2/symbols/run.json"),
-    ("A3", "results/graph_a3/protocol.json"), ("A4", "results/graph_a4/protocol.json"),
-])
+@pytest.mark.parametrize(
+    "stage,path",
+    [
+        ("D", "results/graph_exploratory/run.json"),
+        ("D2", "results/graph_d2/symbols/run.json"),
+        ("A3", "results/graph_a3/protocol.json"),
+        ("A4", "results/graph_a4/protocol.json"),
+    ],
+)
 def test_historical_recipes_require_explicit_mode(stage, path):
     plan = json.loads((ROOT / path).read_bytes())
     before = json.dumps(plan, sort_keys=True)
@@ -160,8 +190,15 @@ def test_new_cache_is_separate_and_binds_preprocessing(tmp_path, monkeypatch):
     source = tmp_path / "source.py"
     source.write_bytes(b"return 1\n")
     content = embeddings.sha(source.read_bytes())
-    row = {"project_id": "one", "position": 0, "path": str(source), "status": "ready",
-           "loho": True, "content_sha256": content, "key": embeddings.cache_key(content)}
+    row = {
+        "project_id": "one",
+        "position": 0,
+        "path": str(source),
+        "status": "ready",
+        "loho": True,
+        "content_sha256": content,
+        "key": embeddings.cache_key(content),
+    }
     old = tmp_path / "historical.json"
     old.write_text(json.dumps({"config": embeddings.CONFIG, "files": [row]}), encoding="utf-8")
     before = old.read_bytes()
@@ -193,9 +230,17 @@ def test_new_cache_extracts_and_checks_vectors_without_gpu(tmp_path, monkeypatch
         source = tmp_path / f"source-{number}.py"
         source.write_bytes(f"return {number}\n".encode())
         content = embeddings.sha(source.read_bytes())
-        rows.append({"project_id": "one" if number == 1 else f"project-{number}", "position": 0,
-                     "path": str(source), "status": "ready", "loho": True,
-                     "content_sha256": content, "key": embeddings.cache_key(content)})
+        rows.append(
+            {
+                "project_id": "one" if number == 1 else f"project-{number}",
+                "position": 0,
+                "path": str(source),
+                "status": "ready",
+                "loho": True,
+                "content_sha256": content,
+                "key": embeddings.cache_key(content),
+            }
+        )
     old = tmp_path / "old-inventory.json"
     old.write_text(json.dumps({"config": embeddings.CONFIG, "files": rows}), encoding="utf-8")
     local = tmp_path / "new"
@@ -205,7 +250,9 @@ def test_new_cache_extracts_and_checks_vectors_without_gpu(tmp_path, monkeypatch
 
     class FakeEncoder:
         model_identity = embeddings.verify_model_files(model, manifest)
-        torch = SimpleNamespace(cuda=SimpleNamespace(max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0))
+        torch = SimpleNamespace(
+            cuda=SimpleNamespace(max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0)
+        )
 
         def __init__(self):
             self.received = []
@@ -219,7 +266,9 @@ def test_new_cache_extracts_and_checks_vectors_without_gpu(tmp_path, monkeypatch
 
     encoder = FakeEncoder()
     embeddings.extract(encoder)
-    expected_order = [int(Path(row["path"]).read_text().split()[1]) for row in sorted(rows, key=lambda row: row["key"])]
+    expected_order = [
+        int(Path(row["path"]).read_text().split()[1]) for row in sorted(rows, key=lambda row: row["key"])
+    ]
     assert encoder.received == expected_order
     row = embeddings.read_json(local / "inventory.json")["files"][0]
     vector, info = embeddings.cached(None, row)
@@ -242,9 +291,16 @@ def test_historical_a3_hash_mismatch_remains_an_error(tmp_path, monkeypatch, tra
     manifest_path = tmp_path / "data/graph_a3/engineering-v1/manifest.json"
     embeddings.write_json(manifest_path, {"rows": []})
     plan_path = tmp_path / "data/graph_a3/plan-v1.json"
-    embeddings.write_json(plan_path, {"inputs_sha256": {"manifest": embeddings.sha(manifest_path.read_bytes())},
-        "implementation_sha256": "a0b08ae92c293d2d06d2ee2aedd90285733fb1802c6653bfee89713c4cafbfc0"})
-    embeddings.write_json(tmp_path / "results/graph_a3/model_run.json", {"plan_sha256": embeddings.sha(plan_path.read_bytes())})
+    embeddings.write_json(
+        plan_path,
+        {
+            "inputs_sha256": {"manifest": embeddings.sha(manifest_path.read_bytes())},
+            "implementation_sha256": "a0b08ae92c293d2d06d2ee2aedd90285733fb1802c6653bfee89713c4cafbfc0",
+        },
+    )
+    embeddings.write_json(
+        tmp_path / "results/graph_a3/model_run.json", {"plan_sha256": embeddings.sha(plan_path.read_bytes())}
+    )
     source = tmp_path / "experiments/graph_a3_study.py"
     source.parent.mkdir()
     source.write_bytes(b"different implementation\n")
@@ -254,12 +310,16 @@ def test_historical_a3_hash_mismatch_remains_an_error(tmp_path, monkeypatch, tra
 
 def test_cli_cannot_freeze_a_new_historical_recipe(tmp_path):
     for script, args in [
-        ("experiments/graph_exploratory.py", ["--protocol", "--a1", "--source", "--analytical", "--cache", "--plan"]),
+        (
+            "experiments/graph_exploratory.py",
+            ["--protocol", "--a1", "--source", "--analytical", "--cache", "--plan"],
+        ),
         ("experiments/graph_d2.py", ["--protocol", "--a1", "--source", "--analytical", "--cache", "--plan"]),
         ("experiments/graph_a3_study.py", ["--manifest", "--previous", "--source", "--analytical", "--plan"]),
     ]:
         # Разбор аргументов проверяется в текущем процессе; данные не открываются.
         import runpy
+
         namespace = runpy.run_path(str(ROOT / script))
         argv = [script] + (["symbols"] if "graph_d2" in script else [])
         argv += [item for key in args for item in (key, str(tmp_path / "absent"))]
@@ -271,7 +331,7 @@ def test_cli_cannot_freeze_a_new_historical_recipe(tmp_path):
 
 def test_guards_work_with_python_optimization(tmp_path):
     """Подпроцесс -O проверяет исполняемые функции, а не assert самого pytest."""
-    code = r'''
+    code = r"""
 from contextlib import nullcontext
 from pathlib import Path
 import sys
@@ -282,6 +342,7 @@ import graph_a4_checks as checks
 import graph_a4_check_vectors as vectors
 import graphify_symbol_pyg as symbols
 import check_baseline_reproducibility as baseline
+import regularization_study as regularization
 
 def rejected(function):
     try:
@@ -305,10 +366,23 @@ baseline.tempfile.TemporaryDirectory = lambda **kwargs: nullcontext(str(root / "
 baseline.subprocess.run = lambda *args, **kwargs: None
 baseline.pd.read_csv = lambda path: pd.DataFrame({"actual" if "repeated" in str(path) else "expected": [1]})
 rejected(baseline.main)
-print("Четыре проверки работают при -O")
-'''
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1",
-           "PYTHONPATH": os.pathsep.join(str(ROOT / p) for p in ("src", "scripts", "experiments"))}
-    completed = subprocess.run([sys.executable, "-B", "-O", "-c", code, str(tmp_path)],
-                               capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
+regularization.load_data = lambda *args: (pd.DataFrame({"hackathon": ["outer"]}), None)
+regularization.split_event = lambda data, event: (data, data)
+rejected(lambda: regularization.run_study(root / "regularization"))
+print("Пять проверок работают при -O")
+"""
+    env = {
+        **os.environ,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUTF8": "1",
+        "PYTHONPATH": os.pathsep.join(str(ROOT / p) for p in ("src", "scripts", "experiments")),
+    }
+    completed = subprocess.run(
+        [sys.executable, "-B", "-O", "-c", code, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=120,
+    )
     assert completed.returncode == 0, completed.stdout + completed.stderr

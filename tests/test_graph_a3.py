@@ -1,11 +1,11 @@
 """Проверки A3 на вымышленных деревьях исходников и экспортах."""
 
-from pathlib import Path
-import sys
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -18,18 +18,37 @@ except ModuleNotFoundError as e:
 
 
 def node(path, name="file", *, function=False, line=1):
-    return {"id": f"{path}:{name}", "label": name, "_origin": "ast", "file_type": "code",
-            "source_file": path, "source_location": f"L{line}", "_callable": function}
+    return {
+        "id": f"{path}:{name}",
+        "label": name,
+        "_origin": "ast",
+        "file_type": "code",
+        "source_file": path,
+        "source_location": f"L{line}",
+        "_callable": function,
+    }
 
 
 def graph(nodes, edges=()):
-    return {"graph": {"graphify_version": "0.9.129", "schema_version": 1},
-            "directed": True, "nodes": list(nodes), "links": list(edges)}
+    return {
+        "graph": {"graphify_version": "0.9.129", "schema_version": 1},
+        "directed": True,
+        "nodes": list(nodes),
+        "links": list(edges),
+    }
 
 
 def edge(a, b, relation="imports_from", line=1):
-    return {"source": a["id"], "target": b["id"], "_origin": "ast", "relation": relation,
-            "source_file": a["source_file"], "source_location": f"L{line}", "confidence": "EXTRACTED", "confidence_score": 1}
+    return {
+        "source": a["id"],
+        "target": b["id"],
+        "_origin": "ast",
+        "relation": relation,
+        "source_file": a["source_file"],
+        "source_location": f"L{line}",
+        "confidence": "EXTRACTED",
+        "confidence_score": 1,
+    }
 
 
 class GraphA3Test(unittest.TestCase):
@@ -45,10 +64,15 @@ class GraphA3Test(unittest.TestCase):
             (directory / "graph.json").write_bytes(blob)
             (directory / "parser.log").write_bytes(b"")
             row = {
-                "recipe": recipe, "object": object_id, "repo_id": 1, "sha": "b" * 40,
+                "recipe": recipe,
+                "object": object_id,
+                "repo_id": 1,
+                "sha": "b" * 40,
                 "source_tree_sha256": source_digest({"a.py": payload}),
-                "graph_sha256": "0" * 64, "parser_log_sha256": hashlib.sha256(b"").hexdigest(),
-                "staged_source_files": 1, "status": "excluded",
+                "graph_sha256": "0" * 64,
+                "parser_log_sha256": hashlib.sha256(b"").hexdigest(),
+                "staged_source_files": 1,
+                "status": "excluded",
             }
             (directory / "result.json").write_text(json.dumps(row), encoding="utf-8")
             result = verify_object(row, cache, {})
@@ -60,7 +84,7 @@ class GraphA3Test(unittest.TestCase):
         result = analyze({"a.py": b"X = 1\n", "empty.py": b""}, graph([node("a.py")]))
         self.assertEqual(result["file_states"], {"verified_no_symbols": 2})
         self.assertEqual(result["projection"]["graph_features"]["graph_imports_per_file"], 0)
-        self.assertEqual(result["projection"]["graph_features"]["graph_component_share"], .5)
+        self.assertEqual(result["projection"]["graph_features"]["graph_component_share"], 0.5)
         self.assertEqual(result["projection"]["edges"], [])
 
     def test_syntax_error_only_in_one_file(self):
@@ -114,4 +138,3 @@ class GraphA3Test(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

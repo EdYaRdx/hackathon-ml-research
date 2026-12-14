@@ -59,17 +59,30 @@ _CODE_STYLE = (
 
 def configure_plots() -> None:
     """Задаёт общий стиль графиков и непрозрачный фон сохранённых изображений."""
-    plt.rcParams.update({
-        "figure.dpi": 110, "font.size": 10, "axes.titlesize": 12,
-        "axes.spines.top": False, "axes.spines.right": False,
-        "axes.grid": True, "grid.alpha": 0.18, "axes.axisbelow": True,
-        "font.family": "DejaVu Sans",
-        "figure.facecolor": "#ffffff", "axes.facecolor": "#ffffff",
-        "savefig.facecolor": "#ffffff", "savefig.transparent": False,
-        "text.color": "#172033", "axes.labelcolor": "#172033",
-        "axes.edgecolor": "#172033", "xtick.color": "#172033", "ytick.color": "#172033",
-        "legend.facecolor": "#ffffff", "legend.edgecolor": "#cbd5e1",
-    })
+    plt.rcParams.update(
+        {
+            "figure.dpi": 110,
+            "font.size": 10,
+            "axes.titlesize": 12,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "axes.grid": True,
+            "grid.alpha": 0.18,
+            "axes.axisbelow": True,
+            "font.family": "DejaVu Sans",
+            "figure.facecolor": "#ffffff",
+            "axes.facecolor": "#ffffff",
+            "savefig.facecolor": "#ffffff",
+            "savefig.transparent": False,
+            "text.color": "#172033",
+            "axes.labelcolor": "#172033",
+            "axes.edgecolor": "#172033",
+            "xtick.color": "#172033",
+            "ytick.color": "#172033",
+            "legend.facecolor": "#ffffff",
+            "legend.edgecolor": "#cbd5e1",
+        }
+    )
 
 
 def show_table(frame: pd.DataFrame) -> None:
@@ -82,8 +95,7 @@ def show_table(frame: pd.DataFrame) -> None:
         if pd.api.types.is_numeric_dtype(dtype)
     ]
     alignment = (
-        f"<style>{','.join(numeric)}{{text-align:right;white-space:nowrap;}}</style>"
-        if numeric else ""
+        f"<style>{','.join(numeric)}{{text-align:right;white-space:nowrap;}}</style>" if numeric else ""
     )
     table = frame.to_html(border=0, classes="research-table", table_id=table_id, escape=True)
     # Семантическая таблица остаётся пригодной для чтения, если просмотрщик уберёт CSS.
@@ -97,7 +109,8 @@ def show_table(frame: pd.DataFrame) -> None:
 def show_code(source: str, language: str = "python") -> None:
     """Показывает подсвеченный фрагмент кода и сохраняет текстовую версию."""
     tokens = highlight(
-        source, get_lexer_by_name(language),
+        source,
+        get_lexer_by_name(language),
         HtmlFormatter(style="github-dark", noclasses=True, nowrap=True),
     )
     html = (

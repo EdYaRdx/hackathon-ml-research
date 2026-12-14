@@ -1,7 +1,9 @@
 """Бинарная логистическая регрессия с пакетным градиентным спуском."""
+
 from __future__ import annotations
 
 from numbers import Integral, Real
+
 import numpy as np
 
 
@@ -69,17 +71,20 @@ def _feature_matrix(X: np.ndarray) -> np.ndarray:
 class NumpyLogisticRegression:
     """Бинарный классификатор с фиксированным шагом пакетного градиентного спуска."""
 
-    coef_: np.ndarray       # (1, D), как у бинарной LogisticRegression sklearn.
+    coef_: np.ndarray  # (1, D), как у бинарной LogisticRegression sklearn.
     intercept_: np.ndarray  # (1,).
-    classes_: np.ndarray    # (2,), порядок классов [0, 1].
+    classes_: np.ndarray  # (2,), порядок классов [0, 1].
     loss_history_: list[float]
     n_iter_: int
     stop_reason_: str
     converged_: bool
 
     def __init__(
-        self, learning_rate: float = 0.1, max_iter: int = 1000,
-        l2: float = 0.0, tol: float = 1e-8,
+        self,
+        learning_rate: float = 0.1,
+        max_iter: int = 1000,
+        l2: float = 0.0,
+        tol: float = 1e-8,
     ) -> None:
         """Задаёт шаг, предел итераций, силу L2 и допуск изменения функции потерь."""
         self.learning_rate = learning_rate
@@ -90,13 +95,20 @@ class NumpyLogisticRegression:
     def fit(self, X: np.ndarray, y: np.ndarray) -> NumpyLogisticRegression:
         """Обучает модель на матрице X и векторе бинарных меток y, возвращает self."""
         for name, value in [("learning_rate", self.learning_rate), ("l2", self.l2), ("tol", self.tol)]:
-            if (not isinstance(value, Real) or isinstance(value, (bool, np.bool_))
-                    or not np.isfinite(value) or value < 0):
+            if (
+                not isinstance(value, Real)
+                or isinstance(value, (bool, np.bool_))
+                or not np.isfinite(value)
+                or value < 0
+            ):
                 raise ValueError(f"{name} должен быть конечным неотрицательным числом")
         if self.learning_rate == 0:
             raise ValueError("learning_rate должен быть больше нуля")
-        if (not isinstance(self.max_iter, Integral) or isinstance(self.max_iter, (bool, np.bool_))
-                or self.max_iter < 1):
+        if (
+            not isinstance(self.max_iter, Integral)
+            or isinstance(self.max_iter, (bool, np.bool_))
+            or self.max_iter < 1
+        ):
             raise ValueError("max_iter должен быть положительным целым числом")
         X = _feature_matrix(X)
         try:

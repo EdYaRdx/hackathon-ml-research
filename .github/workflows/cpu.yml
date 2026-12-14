@@ -1,0 +1,54 @@
+name: CPU quality and offline checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            pyproject.toml
+      - name: Install CPU package and development tools
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt -e .
+      - name: Lint
+        run: python -m ruff check .
+      - name: Check formatting
+        run: python -m ruff format --check .
+      - name: Check numerical core types
+        run: python -m mypy
+      - name: Tests and branch coverage
+        run: python -m coverage run -m pytest -q -ra -p no:cacheprovider
+      - name: Combine coverage of CLI and kernel subprocesses
+        run: python -m coverage combine
+      - name: Report all measured modules
+        run: python -m coverage report
+      - name: Require 80 percent in the reusable computational package
+        run: python -m coverage report --include="src/hackathon_ml/*" --omit="*/notebook_display.py" --fail-under=80
+      - name: Installed offline demonstration
+        run: python -m hackathon_ml demo
+      - name: Check public result aggregation
+        run: python -m hackathon_ml verify --results results
+      - name: Run seven notebooks without corpus or external Python networking
+        run: python scripts/check_notebooks.py
+      - name: Preserve published results
+        run: git diff --exit-code -- results

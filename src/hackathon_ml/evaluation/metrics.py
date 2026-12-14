@@ -1,4 +1,5 @@
 """Метрики по проектам-победителям."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -20,6 +21,8 @@ def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, p_winner: np.
         "recall": recall_score(y_true, y_pred, zero_division=0),
         "f1": f1_score(y_true, y_pred, zero_division=0),
         "average_precision": average_precision_score(y_true, p_winner),
-        "true_positive": int(tp), "false_positive": int(fp),
-        "true_negative": int(tn), "false_negative": int(fn),
+        "true_positive": int(tp),
+        "false_positive": int(fp),
+        "true_negative": int(tn),
+        "false_negative": int(fn),
     }
