@@ -1,6 +1,7 @@
 """Проверка всех файлов и проекций A4 по локальному кэшу без вызовов Qwen."""
 
 from collections import defaultdict
+import argparse
 import json
 from pathlib import Path
 
@@ -10,12 +11,17 @@ from graph_a4_embeddings import (CONFIG, LOCAL, PUBLIC, ROOT, cached, clean_text
                                  sha, vector_digest, write_json)
 
 
-def verify():
+def verify(*, historical: bool = False) -> None:
+    """Сверяет строки проектных матриц с инвентарём, исходниками и кэшем."""
     inv = read_json(LOCAL / "inventory.json")
+    if not historical or "cache_format" in inv:
+        raise ValueError("Эта сверка пилота относится к историческому A4; нужен --historical-recipe")
     audit = read_json(PUBLIC / "audit.json")
     extraction = read_json(PUBLIC / "extraction.json")
-    assert inv["config"] == CONFIG
-    assert sha((LOCAL / "inventory.json").read_bytes()) == audit["inventory_sha256"] == extraction["inventory_sha256"]
+    if inv["config"] != CONFIG:
+        raise ValueError("Конфигурация инвентаря не соответствует историческому A4")
+    if not sha((LOCAL / "inventory.json").read_bytes()) == audit["inventory_sha256"] == extraction["inventory_sha256"]:
+        raise ValueError("SHA-256 инвентаря расходится с аудитом или извлечением A4")
     manifest = read_json(ROOT / "data/graph_a3/engineering-v1/manifest.json")
     graphs = {r["project_id"]: r for r in manifest["rows"] if r["admit"]["90"]}
     original = read_json(ROOT / "data/graph_corpus/a2-v4/manifest.json")
@@ -23,8 +29,10 @@ def verify():
     by_project = defaultdict(list)
     for row in inv["files"]:
         by_project[row["project_id"]].append(row)
-    assert set(graphs) == set(by_project) and len(graphs) == extraction["projects"]
-    assert {p.stem for p in (LOCAL / "projects").glob("*.npz")} == {sha(pid.encode()) for pid in graphs}
+    if set(graphs) != set(by_project) or len(graphs) != extraction["projects"]:
+        raise ValueError("Состав проектов инвентаря не совпадает с допуском A3")
+    if {p.stem for p in (LOCAL / "projects").glob("*.npz")} != {sha(pid.encode()) for pid in graphs}:
+        raise ValueError("Набор проектных матриц содержит пропуски или посторонние файлы")
 
     unique, errors = {}, []
     success = loho_success = empty_projects = 0
@@ -34,38 +42,53 @@ def verify():
         paths = sorted(f["path"] for f in g["files"] if g["category"] == "full" or f["state"].startswith("verified"))
         with np.load(LOCAL / "projects" / (sha(pid.encode()) + ".npz"), allow_pickle=False) as data:
             e, mask = data["embeddings"], data["available"]
-        assert e.dtype == np.float32 and e.shape == (len(rows), CONFIG["dimension"])
-        assert mask.dtype == bool and mask.shape == (len(rows),)
+        if e.dtype != np.float32 or e.shape != (len(rows), CONFIG["dimension"]):
+            raise ValueError(f"Некорректная форма или тип матрицы эмбеддингов: {pid}")
+        if mask.dtype != bool or mask.shape != (len(rows),):
+            raise ValueError(f"Некорректная маска доступности эмбеддингов: {pid}")
         empty_projects += int(not mask.any())
         for i, (row, path, node) in enumerate(zip(rows, paths, g["projection"]["nodes"], strict=True)):
-            assert row["position"] == i and Path(row["path"]) == source / path
-            assert node[:2] == [Path(path).suffix.lower(), row["bytes"]]
+            if row["position"] != i or Path(row["path"]) != source / path:
+                raise ValueError(f"Нарушен порядок файлов инвентаря: {pid}/{path}")
+            if node[:2] != [Path(path).suffix.lower(), row["bytes"]]:
+                raise ValueError(f"Файловый узел не совпадает с инвентарём: {pid}/{path}")
             text, state = clean_text((source / path).read_bytes())
-            assert sha(text.encode()) == row["clean_sha256"] and state["status"] == row["status"]
-            assert mask[i] == (row["status"] == "ready")
+            if sha(text.encode()) != row["clean_sha256"] or state["status"] != row["status"]:
+                raise ValueError(f"Изменились очищенный текст или статус файла: {pid}/{path}")
+            if mask[i] != (row["status"] == "ready"):
+                raise ValueError(f"Маска не соответствует состоянию исходника: {pid}/{path}")
             key = row["key"]
             if mask[i]:
-                assert read_json(LOCAL / "vectors" / (key + ".json")).get("vector_sha256")
-            v, info = cached(None, row)
+                if not read_json(LOCAL / "vectors" / (key + ".json")).get("vector_sha256"):
+                    raise ValueError(f"У вектора отсутствует контрольная сумма: {key}")
+            v, info = cached(None, row, historical=True)
             if not mask[i]:
-                assert v is None and not np.any(e[i])
+                if v is not None or np.any(e[i]):
+                    raise ValueError(f"Недоступный эмбеддинг должен иметь нулевую строку: {pid}/{path}")
                 continue
-            assert info["cache_hit"] and info["processed_fraction"] == 1 and info["tokens"] > 0
-            assert np.array_equal(e[i], v) and info["vector_sha256"] == vector_digest(v)
-            assert unique.setdefault(key, info) == info
+            if not info["cache_hit"] or info["processed_fraction"] != 1 or info["tokens"] <= 0:
+                raise ValueError(f"Кэш не содержит завершённого эмбеддинга: {key}")
+            if not np.array_equal(e[i], v) or info["vector_sha256"] != vector_digest(v):
+                raise ValueError(f"Строка проектной матрицы не совпадает с кэшем: {pid}/{path}")
+            if unique.setdefault(key, info) != info:
+                raise ValueError(f"Повторное содержимое имеет разные метаданные: {key}")
             errors.append(abs(float(np.linalg.norm(v)) - 1))
             success += 1
             loho_success += int(row["loho"])
-    assert success == extraction["success"] and len(unique) == extraction["unique_cached_vectors"]
-    assert len(unique) == len({r["content_sha256"] for r in inv["files"] if r["status"] == "ready"})
+    if success != extraction["success"] or len(unique) != extraction["unique_cached_vectors"]:
+        raise ValueError("Число успешных и уникальных векторов расходится с извлечением")
+    if len(unique) != len({r["content_sha256"] for r in inv["files"] if r["status"] == "ready"}):
+        raise ValueError("Ключи уникальных векторов не соответствуют содержимому исходников")
     budget = read_json(PUBLIC / "token_budget.json")
     totals = {k: sum(i[k] for i in unique.values()) for k in ("tokens", "chunks")}
-    assert all(totals[k] == budget[k] for k in totals)
+    if any(totals[k] != budget[k] for k in totals):
+        raise ValueError("Число токенов или фрагментов расходится с бюджетом A4")
     pilot = read_json(PUBLIC / "pilot.json")["config"]
     reference = sorted((sha((r["content_sha256"] + json.dumps(pilot, sort_keys=True)).encode()), r["key"])
                        for r in {r["key"]: r for r in inv["files"] if r["status"] == "ready"}.values())
     reference = sorted(reference, key=lambda x: sha(("a4-pilot:" + x[0]).encode()))[:8]
-    assert set(unique).isdisjoint(old for old, _ in reference)
+    if not set(unique).isdisjoint(old for old, _ in reference):
+        raise ValueError("Кэш полного расчёта смешан с конфигурацией пилота")
     def vector(key):
         return np.load(LOCAL / "vectors" / (key + ".npy"), allow_pickle=False)
     pairs = [(vector(old), vector(new)) for old, new in reference]
@@ -79,4 +102,7 @@ def verify():
 
 
 if __name__ == "__main__":
-    verify()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--historical-recipe", action="store_true")
+    arguments = parser.parse_args()
+    verify(historical=arguments.historical_recipe)

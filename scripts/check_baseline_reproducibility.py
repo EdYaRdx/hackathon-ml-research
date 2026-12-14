@@ -41,7 +41,8 @@ def main() -> None:
             repeated = output / saved.relative_to(ROOT)
             expected = pd.read_csv(saved)
             actual = pd.read_csv(repeated)
-            assert list(actual.columns) == list(expected.columns), saved.name
+            if list(actual.columns) != list(expected.columns):
+                raise ValueError(f"Состав или порядок столбцов расходится с историческим CSV: {saved.name}")
             floating = list(expected.select_dtypes(include="floating").columns)
             exact = [column for column in expected if column not in floating]
             assert_frame_equal(actual[exact], expected[exact], check_exact=True)

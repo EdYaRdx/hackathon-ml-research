@@ -19,6 +19,7 @@ from torch_geometric.loader import DataLoader
 
 from graph_exploratory_inputs import Inputs, digest, feature_blocks, graph_sets, load_inputs, read_json
 from graph_exploratory_results import write_results
+from experiment_recipe import build_recipe, validate_recipe
 from hackathon_ml.gnn import GraphClassifier, fit_graph_model
 
 LR = {"C": 1.0, "solver": "lbfgs", "max_iter": 1000, "tol": 1e-8}
@@ -28,11 +29,14 @@ ABLATION = "gin_test_no_edges"
 THRESHOLD = 0.5
 
 
-def make_plan(inputs: Inputs, protocol: dict) -> dict:
-    return {"schema": 1, **inputs.fingerprint, "models": [*CLASSICAL, *NEURAL],
+def make_plan(inputs: Inputs, protocol: dict, *, historical: bool = False) -> dict:
+    plan = {"schema": 1, **inputs.fingerprint, "models": [*CLASSICAL, *NEURAL],
             "diagnostics": [ABLATION], "lr": LR, "threshold": THRESHOLD,
             "training": protocol["graph_training"], "device": "cpu", "threads": 1,
             "nn_score": "mean_of_three_probabilities_before_ap", "primary_gate": "FAIL"}
+    if not historical:
+        plan["computational_recipe"] = build_recipe("D")
+    return plan
 
 
 def write_json(path: Path, payload: dict) -> None:
@@ -131,7 +135,10 @@ def main() -> None:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--freeze", action="store_true", help="сохранить хеши входов и настройки без обучения")
     action.add_argument("--out", type=Path, help="новый каталог для результатов обучения")
+    parser.add_argument("--historical-recipe", action="store_true", help="проверить прежний формат без нового SHA-рецепта")
     args = parser.parse_args()
+    if args.freeze and args.historical_recipe:
+        parser.error("Нельзя фиксировать новый запуск в историческом формате")
     local_data = Path(__file__).resolve().parents[1] / "data"
     if any(not path.resolve().is_relative_to(local_data) for path in (args.plan, args.out) if path is not None):
         parser.error("Для плана и построчных прогнозов укажите путь внутри игнорируемого data/")
@@ -139,22 +146,30 @@ def main() -> None:
     torch.use_deterministic_algorithms(True)
     with threadpool_limits(limits=1):
         inputs = load_inputs(args.protocol, args.a1, args.source, args.analytical, args.cache)
-        plan = make_plan(inputs, read_json(args.protocol))
+        plan = make_plan(inputs, read_json(args.protocol), historical=args.historical_recipe)
         if args.freeze:
             args.plan.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.plan, plan)
             print(f"Зафиксировано {len(inputs.frame)} проектов, SHA-256 плана {digest(args.plan)}", flush=True)
             return
-        if read_json(args.plan) != plan:
+        saved = read_json(args.plan)
+        validate_recipe(saved, "D", historical=args.historical_recipe)
+        if saved != plan:
             raise ValueError("Входы или настройки обучения расходятся с зафиксированным планом")
         args.out.mkdir(parents=True)
         predictions, fits, losses = [], [], []
         for fold in inputs.folds:
             run_fold(inputs, fold, plan["training"], predictions, fits, losses)
+        expected_runs = {method: ("fixed",) for method in CLASSICAL}
+        expected_runs.update({method: tuple(map(str, plan["training"]["seeds"])) for method in (*NEURAL, ABLATION)})
         write_results(args.out, pd.DataFrame(predictions, columns=["model", "event", "seed", "split", "project_id", "label", "score"]),
                       pd.DataFrame(fits, columns=["model", "event", "seed", "parameters", "fit_seconds", "lr_iterations"]),
-                      pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]), THRESHOLD)
+                      pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]), THRESHOLD,
+                      folds=inputs.folds, labels=inputs.frame.is_winner, expected_runs=expected_runs,
+                      test_only=(ABLATION,))
         write_json(args.out / "run.json", {"plan_sha256": digest(args.plan), "input_sha256": plan["input_sha256"],
+                   "recipe_format": "historical-v1-unverified" if args.historical_recipe else "computational-v2",
+                   **({"computational_recipe": plan["computational_recipe"]} if not args.historical_recipe else {}),
                    "cohort_sha256": plan["cohort_sha256"], "folds": plan["folds"], "primary_gate": plan["primary_gate"],
                    "training": plan["training"], "lr": LR, "threshold": THRESHOLD, "device": "cpu", "threads": 1,
                    "python": platform.python_version(), "platform": platform.platform(),

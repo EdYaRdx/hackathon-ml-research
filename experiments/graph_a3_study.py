@@ -30,6 +30,7 @@ from hackathon_ml.data.baseline import load_data
 from hackathon_ml.features.metadata import encode_metadata_fold
 from hackathon_ml.features.technology import encode_technology_fold
 from hackathon_ml.gnn import fit_graph_model
+from experiment_recipe import build_recipe, validate_recipe
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / "data" / "graph_a3"
@@ -287,16 +288,23 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--freeze", action="store_true")
     mode.add_argument("--out", type=Path)
+    parser.add_argument("--historical-recipe", action="store_true")
     args = parser.parse_args()
+    if args.freeze and args.historical_recipe:
+        parser.error("Нельзя фиксировать новый запуск в историческом формате")
     if any(not p.resolve().is_relative_to(LOCAL.resolve()) for p in (args.manifest, args.plan, args.out) if p is not None):
         parser.error("Локальная когорта и построчные результаты остаются в data/graph_a3/")
     frame, rows, locked = prepare(args)
     locked["implementation_sha256"] = digest(Path(__file__))
+    if not args.historical_recipe:
+        locked["computational_recipe"] = build_recipe("A3")
     if args.freeze:
         write_json(args.plan, locked)
         print(f"Зафиксировано {len(frame)} проектов из {frame.hackathon.nunique()} событий. SHA-256: {digest(args.plan)}")
         return
-    if read_json(args.plan) != locked:
+    saved = read_json(args.plan)
+    validate_recipe(saved, "A3", historical=args.historical_recipe)
+    if saved != locked:
         raise ValueError("Входы или протокол изменились после фиксации плана")
     args.out.mkdir(parents=True)
     torch.set_num_threads(1)
@@ -323,6 +331,7 @@ def main():
     for series, predictions in raw.items():
         predictions.loc[predictions.split == "test"].to_csv(args.out / f"oof-{series}.csv", index=False)
     write_json(args.out / "run.json", {"plan_sha256": digest(args.plan), "wall_seconds": perf_counter() - begin,
+                                     "recipe_format": "historical-v1-unverified" if args.historical_recipe else "computational-v2",
                                      "torch": torch.__version__, "python": platform.python_version(),
                                      "fits": sum(map(len, saved_fits)), "device": "cpu", "threads": 1})
 

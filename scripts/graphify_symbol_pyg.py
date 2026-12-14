@@ -12,7 +12,8 @@ def symbol_graph(raw, paths, files):
     """Возвращает граф PyG и счётчики файлов, символов и связей по типам."""
     nodes, edges = validate_graph(raw)
     positions = {path: i for i, path in enumerate(paths)}
-    assert len(positions) == files.num_nodes and len(positions) > 0
+    if not positions or len(positions) != files.num_nodes or len(positions) != len(paths):
+        raise ValueError("Инвентарь файлов должен быть непустым, без повторов и совпадать с узлами графа")
     symbols = {key: n for key, n in sorted(nodes.items()) if n.get("_origin") == "ast"
                and n.get("file_type") == "code" and n.get("source_file") in positions
                and (n.get("_callable_class") is True or n.get("_callable") is True)}

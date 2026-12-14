@@ -21,6 +21,8 @@ from torch_geometric.loader import DataLoader
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from graph_a4_embeddings import CONFIG, LOCAL, PUBLIC, atomic_write_json, read_json, sha, write_json
+import graph_a4_embeddings as embeddings
+from experiment_recipe import build_recipe, validate_recipe
 from graph_a3_study import (BATCH, EPOCHS, LR, SEEDS, STEP, fit_frame, graph_inputs, prepare,
                             prediction_frame, subset_expanded)
 from graph_exploratory import predict
@@ -49,15 +51,29 @@ PAIRS = (("gin", "pooling"), ("gin_quality", "pooling_quality"),
 
 
 @lru_cache(maxsize=1)
-def load_inputs():
+def load_inputs(*, historical: bool = False):
     plan_path = ROOT / "data/graph_a3/plan-v1.json"
     plan = read_json(plan_path)
     if digest(plan_path) != read_json(ROOT / "results/graph_a3/model_run.json")["plan_sha256"]:
         raise ValueError("Используйте точный план выполненного A3")
     inv = read_json(LOCAL / "inventory.json")
+    embeddings.validate_inventory(inv, historical=historical)
+    if not historical:
+        original_path = ROOT / "data/graph_a4/inventory.json"
+        if (digest(original_path) != inv.get("source_inventory_sha256")
+                or digest(original_path) != read_json(ROOT / "results/graph_a4/audit.json")["inventory_sha256"]):
+            raise ValueError("Новый кэш не связан с зафиксированным историческим инвентарём A4")
+        original_rows = read_json(original_path)["files"]
+        if len(original_rows) != len(inv["files"]):
+            raise ValueError("Новый кэш изменил число исходных файлов A4")
+        for before, after in zip(original_rows, inv["files"], strict=True):
+            if ({k: v for k, v in before.items() if k != "key"}
+                    != {k: v for k, v in after.items() if k not in ("key", "cache_recipe_sha256")}):
+                raise ValueError("Новый кэш изменил ID, порядок или содержимое исходного инвентаря A4")
     if inv["a3_plan_sha256"] != digest(plan_path) or inv["config"] != CONFIG:
         raise ValueError("Файлы и конфигурация не соответствуют аудиту A4")
-    extraction = read_json(PUBLIC / "extraction.json")
+    extraction_path = PUBLIC / "extraction.json" if historical else LOCAL / "summaries/extraction.json"
+    extraction = read_json(extraction_path)
     if (extraction["inventory_sha256"] != digest(LOCAL / "inventory.json")
             or extraction["files"] != len(inv["files"])
             or extraction["success"] != sum(r["status"] == "ready" for r in inv["files"])):
@@ -87,6 +103,16 @@ def load_inputs():
         path = LOCAL / "projects" / (sha(pid.encode()) + ".npz")
         with np.load(path, allow_pickle=False) as data:
             e, mask = data["embeddings"], data["available"]
+            if not historical:
+                rows = [row for row in inv["files"] if row["project_id"] == pid]
+                if ([row["position"] for row in rows] != list(range(len(e)))
+                        or "file_keys" not in data or data["file_keys"].tolist() != [row["key"] for row in rows]):
+                    raise ValueError("Порядок эмбеддингов не совпадает с новым инвентарём")
+                for index, row in enumerate(rows):
+                    vector, _ = embeddings.cached(None, row)
+                    if (mask[index] != (vector is not None)
+                            or vector is not None and not np.array_equal(e[index], vector)):
+                        raise ValueError("Проектная матрица не совпадает с новым пофайловым кэшем")
         if (e.shape != (graphs.graphs[pid].num_nodes, 128) or mask.shape != (len(e),)
                 or mask.dtype != bool or not np.isfinite(e).all()
                 or not np.allclose(np.linalg.norm(e[mask], axis=1), 1, atol=1e-5)
@@ -284,7 +310,14 @@ def describe():
 
 def neural_fold(job):
     """Один независимый LOHO-фолд на процесс. Повторный запуск читает только свой план."""
-    series, index, plan_hash = job
+    global LOCAL, PUBLIC
+    series, index, plan_hash, local, public, historical = job
+    LOCAL, PUBLIC = Path(local), Path(public)
+    embeddings.LOCAL = LOCAL
+    # В дочернем процессе проверяется тот же рецепт, что и перед запуском пула.
+    if digest(LOCAL / "study-plan.json") != plan_hash:
+        raise ValueError("План A4 изменился после формирования задания фолда")
+    validate_recipe(read_json(LOCAL / "study-plan.json"), "A4", historical=historical)
     path = LOCAL / "folds" / plan_hash / f"{series}-{index}.json"
     if path.exists():
         saved = read_json(path)
@@ -293,7 +326,7 @@ def neural_fold(job):
         return saved["data"]
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
-    plan, inputs, _, semantics, quality, project_q, means = load_inputs()
+    plan, inputs, _, semantics, quality, project_q, means = load_inputs(historical=historical)
     raw, fits = [], []
     with threadpool_limits(limits=1):
         run_fold(inputs, plan["folds"][series][index], semantics, quality, project_q, means, raw, fits, stage="neural")
@@ -303,22 +336,40 @@ def neural_fold(job):
 
 
 def main():
+    global LOCAL, PUBLIC
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=1, help="Число независимых фолдов CPU одновременно")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--freeze", action="store_true")
     mode.add_argument("--run", action="store_true")
     mode.add_argument("--describe", action="store_true")
+    parser.add_argument("--historical-recipe", action="store_true")
+    parser.add_argument("--local", type=Path, help="Новый кэш v2, подготовленный экстрактором")
     args = parser.parse_args()
+    if args.historical_recipe:
+        if args.freeze or args.describe or args.local is not None:
+            parser.error("Исторический режим сохраняет прежний план и строгие проверки SHA")
+    else:
+        if args.local is None:
+            parser.error("Для нового A4 нужен отдельный --local с кэшем v2")
+        LOCAL = args.local.resolve()
+        if not LOCAL.is_relative_to(ROOT / "data") or LOCAL == (ROOT / "data/graph_a4").resolve():
+            parser.error("Новый A4 должен находиться отдельно от исторического data/graph_a4")
+        PUBLIC = LOCAL / "study-results"
+        embeddings.LOCAL = LOCAL
+        embeddings.validate_inventory(read_json(LOCAL / "inventory.json"), historical=False)
+    load_inputs.cache_clear()
     if args.describe:
+        PUBLIC.mkdir(parents=True, exist_ok=True)
         describe()
         return
-    plan, inputs, manifest, semantics, quality, project_q, means = load_inputs()
+    plan, inputs, manifest, semantics, quality, project_q, means = load_inputs(historical=args.historical_recipe)
+    extraction_path = PUBLIC / "extraction.json" if args.historical_recipe else LOCAL / "summaries/extraction.json"
     locked = {"a3_plan_sha256": digest(ROOT / "data/graph_a3/plan-v1.json"),
               "a3_implementation_expected": plan["implementation_sha256"],
               "a3_implementation_actual": digest(ROOT / "experiments/graph_a3_study.py"),
               "inventory_sha256": digest(LOCAL / "inventory.json"),
-              "extraction_sha256": digest(PUBLIC / "extraction.json"),
+              "extraction_sha256": digest(extraction_path),
               "embeddings_implementation_sha256": digest(ROOT / "scripts/graph_a4_embeddings.py"),
               "implementation_sha256": digest(Path(__file__)), "encoder": CONFIG,
               "representations": REPRESENTATIONS, "classical": CLASSICAL, "pairs": PAIRS,
@@ -327,6 +378,9 @@ def main():
     locked["project_embedding_sha256"] = {
         sha(pid.encode()): digest(LOCAL / "projects" / (sha(pid.encode()) + ".npz")) for pid in inputs.frame.index}
     locked = json.loads(json.dumps(locked))
+    if not args.historical_recipe:
+        locked["computational_recipe"] = build_recipe("A4")
+        locked["cache_recipe_sha256"] = read_json(LOCAL / "inventory.json")["cache_recipe_sha256"]
     path = LOCAL / "study-plan.json"
     if args.freeze:
         if path.exists():
@@ -338,7 +392,9 @@ def main():
         write_json(PUBLIC / "protocol.json", public)
         print("План A4 зафиксирован до обучения", flush=True)
         return
-    if read_json(path) != locked:
+    saved = read_json(path)
+    validate_recipe(saved, "A4", historical=args.historical_recipe)
+    if saved != locked:
         raise ValueError("Протокол или входы изменились после фиксации")
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
@@ -355,9 +411,10 @@ def main():
             summary.to_csv(PUBLIC / f"classical_summary-{series}.csv", index=False)
             scored.to_csv(LOCAL / f"classical-predictions-{series}.csv", index=False)
         print("Все классические сравнения проверены; начало GNN", flush=True)
-        jobs = [(series, i, digest(path)) for series in raws for i in range(len(plan["folds"][series]))]
+        jobs = [(series, i, digest(path), str(LOCAL), str(PUBLIC), args.historical_recipe)
+                for series in raws for i in range(len(plan["folds"][series]))]
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            for (series, _, _), (predictions, fits) in zip(jobs, pool.map(neural_fold, jobs), strict=True):
+            for (series, *_), (predictions, fits) in zip(jobs, pool.map(neural_fold, jobs), strict=True):
                 raws[series].extend(predictions)
                 all_fits[series].extend(fits)
         for series in ("a3_loho", "fixed_d_reference"):
@@ -367,6 +424,7 @@ def main():
     expanded_fits = all_fits["a3_loho"][all_fits["a3_loho"].event.isin([f["event"] for f in plan["folds"]["fixed_d_expanded"]])]
     export(raws["fixed_d_expanded"], plan["folds"]["fixed_d_expanded"], "fixed_d_expanded", expanded_fits, manifest)
     write_json(PUBLIC / "run.json", {"wall_seconds": perf_counter() - begin, "plan_sha256": digest(path),
+                                    "recipe_format": "historical-v1-unverified" if args.historical_recipe else "computational-v2",
                                     "device": "cpu", "workers": args.workers, "threads_per_fit": 1,
                                     "fits": sum(len(v) for v in all_fits.values()),
                                     "torch": torch.__version__})

@@ -49,7 +49,7 @@ def test_empty_file_is_not_encoded_or_cached_as_success(tmp_path, monkeypatch):
     content_hash = sha(b"")
     key = sha((content_hash + json.dumps(CONFIG, sort_keys=True)).encode())
     row = {"key": key, "path": str(path), "content_sha256": content_hash}
-    vector, info = module.cached(None, row)
+    vector, info = module.cached(None, row, historical=True)
     assert vector is None and info["status"] == "empty_after_filter"
     assert info["processed_fraction"] == 0
     assert not list((tmp_path / "vectors").glob("*.npy"))
@@ -64,7 +64,7 @@ def test_cache_is_checked_before_reuse(tmp_path, monkeypatch):
     np.save(directory / "broken.npy", np.zeros(128, dtype=np.float32))
     module.write_json(directory / "broken.json", {"status": "success"})
     with pytest.raises(ValueError):
-        module.cached(None, {"key": "broken"})
+        module.cached(None, {"key": "broken"}, historical=True)
 
 
 def test_cache_reuses_only_matching_configuration(tmp_path, monkeypatch):
@@ -86,25 +86,25 @@ def test_cache_reuses_only_matching_configuration(tmp_path, monkeypatch):
         def encode(self, chunks):
             return normalize(np.ones(128))
 
-    first, info = module.cached(FakeEncoder(), row)
-    second, reused = module.cached(None, row)
+    first, info = module.cached(FakeEncoder(), row, historical=True)
+    second, reused = module.cached(None, row, historical=True)
     np.testing.assert_array_equal(first, second)
     assert not info["cache_hit"] and reused["cache_hit"]
     meta = tmp_path / "vectors" / f"{key}.json"
     legacy = module.read_json(meta)
     legacy.pop("vector_sha256")
     module.write_json(meta, legacy)
-    _, migrated = module.cached(None, row)
-    assert migrated["cache_hit"] and module.read_json(meta)["vector_sha256"]
+    _, legacy_read = module.cached(None, row, historical=True)
+    assert legacy_read["cache_hit"] and "vector_sha256" not in module.read_json(meta)
     path.write_bytes(b"return 2\n")
     with pytest.raises(ValueError, match="изменился после аудита"):
-        module.cached(None, row)
+        module.cached(None, row, historical=True)
     path.write_bytes(b"return 1\n")
     changed = module.read_json(meta)
     changed["config_sha256"] = "different"
     module.write_json(meta, changed)
     with pytest.raises(ValueError):
-        module.cached(None, row)
+        module.cached(None, row, historical=True)
 
 
 def test_file_mean_weights_the_last_short_chunk_by_tokens():
@@ -158,7 +158,7 @@ def test_extract_resumes_chunk_checkpoints_after_interruption(tmp_path, monkeypa
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
     interrupted = FakeEncoder(fail_on_call=2)
     with pytest.raises(RuntimeError, match="simulated interruption"):
-        module.extract(interrupted)
+        module.extract(interrupted, historical=True)
 
     checkpoint_dir = local / "chunks" / row["key"]
     done = module.CONFIG["batch_size"]
@@ -166,15 +166,15 @@ def test_extract_resumes_chunk_checkpoints_after_interruption(tmp_path, monkeypa
     assert not (local / "vectors" / f"{row['key']}.npy").exists()
 
     resumed = FakeEncoder()
-    module.extract(resumed)
+    module.extract(resumed, historical=True)
     assert resumed.computed_chunks == 35 - done
-    vector, info = module.cached(None, row)
+    vector, info = module.cached(None, row, historical=True)
     assert info["cache_hit"] and vector.shape == (128,)
     np.testing.assert_allclose(vector, normalize(np.r_[np.ones(35), np.zeros(93)]))
     assert not list(checkpoint_dir.glob("*.npz"))
 
     again = FakeEncoder()
-    module.extract(again)
+    module.extract(again, historical=True)
     assert again.calls == 0
     assert again.computed_chunks == 0
 
@@ -183,14 +183,14 @@ def test_extract_discards_corrupt_checkpoint_and_rebuilds_vector(tmp_path, monke
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
     interrupted = FakeEncoder(fail_on_call=2)
     with pytest.raises(RuntimeError, match="simulated interruption"):
-        module.extract(interrupted)
+        module.extract(interrupted, historical=True)
 
     corrupt_path = module.chunk_cache_path(row["key"], 0)
     corrupt_path.write_bytes(b"not a numpy file")
     resumed = FakeEncoder()
-    module.extract(resumed)
+    module.extract(resumed, historical=True)
     assert resumed.computed_chunks == 35 - module.CONFIG["batch_size"] + 1
-    vector, info = module.cached(None, row)
+    vector, info = module.cached(None, row, historical=True)
     assert info["cache_hit"] and np.isfinite(vector).all()
     assert not list((local / "chunks" / row["key"]).glob("*.npz"))
     assert np.load(local / "vectors" / f"{row['key']}.npy", allow_pickle=False).shape == (128,)
@@ -199,15 +199,15 @@ def test_extract_discards_corrupt_checkpoint_and_rebuilds_vector(tmp_path, monke
 def test_extract_rebuilds_corrupt_final_vector_record(tmp_path, monkeypatch):
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
     first = FakeEncoder()
-    module.extract(first)
+    module.extract(first, historical=True)
     assert first.computed_chunks == 35
 
     vector_path = local / "vectors" / f"{row['key']}.npy"
     vector_path.write_bytes(b"corrupt final record")
     resumed = FakeEncoder()
-    module.extract(resumed)
+    module.extract(resumed, historical=True)
     assert resumed.computed_chunks == 35
-    vector, info = module.cached(None, row)
+    vector, info = module.cached(None, row, historical=True)
     assert info["cache_hit"] and vector.shape == (128,)
 
 
@@ -219,13 +219,13 @@ def test_extract_interrupted_during_final_publish(tmp_path, monkeypatch):
 
         patch.setattr(module, "atomic_write_json", stop)
         with pytest.raises(KeyboardInterrupt):
-            module.extract(FakeEncoder())
+            module.extract(FakeEncoder(), historical=True)
     assert (local / "vectors" / (row["key"] + ".npy")).exists()
     assert not (local / "vectors" / (row["key"] + ".json")).exists()
     resumed = FakeEncoder()
-    module.extract(resumed)
+    module.extract(resumed, historical=True)
     assert resumed.calls == 0
-    _, meta = module.cached(None, row)
+    _, meta = module.cached(None, row, historical=True)
     assert meta["cache_hit"] and meta["chunks"] == 35
 
 
@@ -233,15 +233,15 @@ def test_batch_change_isolates_cache_and_repeated_nodes(tmp_path, monkeypatch):
     module, local, row, FakeEncoder = _extract_fixture(tmp_path, monkeypatch)
     module.write_json(local / "inventory.json", {"config": module.CONFIG, "files": [row, dict(row, position=1)]})
     first = FakeEncoder()
-    module.extract(first)
+    module.extract(first, historical=True)
     assert first.computed_chunks == 35
     path = local / "vectors" / (row["key"] + ".npy")
     original = path.read_bytes()
     monkeypatch.setitem(module.CONFIG, "batch_size", 32)
     with pytest.raises(ValueError, match="конфигурации"):
-        module.extract(FakeEncoder())
+        module.extract(FakeEncoder(), historical=True)
     with pytest.raises(ValueError, match="Ключ"):
-        module.cached(None, row)
+        module.cached(None, row, historical=True)
     assert path.read_bytes() == original
 
 

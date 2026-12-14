@@ -14,6 +14,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
+from experiment_recipe import build_recipe, validate_recipe
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / "data/graph_a4"
@@ -73,8 +74,104 @@ def atomic_save_npy(path: Path, value: np.ndarray) -> None:
         temp.unlink(missing_ok=True)
 
 
-def config_digest() -> str:
+def config_digest(row: dict | None = None) -> str:
+    """Различает подтверждённый новый рецепт и прежний хеш конфигурации."""
+    if row is not None and "cache_recipe_sha256" in row:
+        return row["cache_recipe_sha256"]
     return sha(json.dumps(CONFIG, sort_keys=True).encode())
+
+
+def cache_key(content_hash: str, recipe_hash: str | None = None) -> str:
+    """Сохраняет историческую формулу ключа только при явном выборе старого режима."""
+    suffix = recipe_hash if recipe_hash is not None else json.dumps(CONFIG, sort_keys=True)
+    return sha((content_hash + suffix).encode())
+
+
+def verify_model_files(path: Path, manifest: dict) -> dict:
+    """Сверяет локальные веса и токенизатор с заранее заявленными SHA-256."""
+    config = manifest.get("config", {})
+    files = manifest.get("model_file_sha256", {})
+    required = {"config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors"}
+    if (not isinstance(config, dict) or config.get("model") != CONFIG["model"] or config.get("revision") != CONFIG["revision"]
+            or not isinstance(files, dict) or not required <= files.keys()):
+        raise ValueError("Манифест не подтверждает закреплённые Qwen и токенизатор")
+    if any(not isinstance(name, str) or Path(name).name != name or name in (".", "..")
+           or not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+           for name, value in files.items()):
+        raise ValueError("Манифест модели содержит некорректное имя файла или SHA-256")
+    if {p.name for p in path.iterdir()} != set(files):
+        raise ValueError("Набор локальных файлов модели не совпадает с заявленным манифестом")
+    for name, expected in files.items():
+        item = path / name
+        if item.is_symlink() or not item.is_file():
+            raise ValueError(f"Файл модели отсутствует или является ссылкой: {name}")
+        with item.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual != expected:
+            raise ValueError(f"SHA-256 файла модели не совпадает с манифестом: {name}")
+    return {"model": config["model"], "revision": config["revision"], "files": files.copy()}
+
+
+def embedding_recipe(model_identity: dict) -> dict:
+    """Связывает новый кэш с файлами модели, очисткой текста и реализацией."""
+    return {"format": "a4-cache-v2", "model": model_identity, "config": CONFIG.copy(),
+            "preprocessing": {"version": CONFIG["redaction"], "pattern": RESULT.pattern,
+                              "flags": int(RESULT.flags), "encoding": "utf-8-strict"},
+            "computational_recipe": build_recipe("A4-embeddings")}
+
+
+def validate_cache_recipe(recipe: dict) -> str:
+    """Проверяет новый рецепт, не присваивая старым векторам новое происхождение."""
+    validate_recipe(recipe, "A4-embeddings")
+    if recipe != embedding_recipe(recipe.get("model", {})):
+        raise ValueError("Конфигурация или обработка текста нового кэша изменилась")
+    model = recipe.get("model", {})
+    if (model.get("model") != CONFIG["model"] or model.get("revision") != CONFIG["revision"]
+            or not model.get("files")):
+        raise ValueError("В новом рецепте отсутствует идентичность закреплённой модели")
+    return sha(json.dumps(recipe, sort_keys=True).encode())
+
+
+def prepare_cache(inventory_path: Path, model_path: Path, manifest_path: Path, output: Path) -> None:
+    """Создаёт новый инвентарь из исходников; исторические векторы не копируются."""
+    model = verify_model_files(model_path, read_json(manifest_path))
+    recipe = embedding_recipe(model)
+    recipe_hash = validate_cache_recipe(recipe)
+    inventory = read_json(inventory_path)
+    if inventory["config"] != CONFIG:
+        raise ValueError("Для нового кэша нужен инвентарь с той же конфигурацией энкодера")
+    rows = []
+    for old in inventory["files"]:
+        payload = Path(old["path"]).read_bytes()
+        if sha(payload) != old["content_sha256"]:
+            raise ValueError("Исходник изменился после исторической инвентаризации")
+        text, state = clean_text(payload)
+        rows.append({**old, **state, "clean_sha256": sha(text.encode()),
+                     "key": cache_key(sha(payload), recipe_hash), "cache_recipe_sha256": recipe_hash})
+    # Новый каталог обязателен: никакого обновления метаданных исторического кэша.
+    output.mkdir(parents=True, exist_ok=False)
+    write_json(output / "cache-recipe.json", recipe)
+    write_json(output / "inventory.json", {**inventory, "files": rows, "cache_format": "a4-cache-v2",
+               "cache_recipe_sha256": recipe_hash, "source_inventory_sha256": sha(inventory_path.read_bytes()),
+               "historical_code_identity": "unconfirmed"})
+
+
+def validate_inventory(inventory: dict, *, historical: bool) -> None:
+    """Не допускает неявное смешивание исторического и нового форматов."""
+    if inventory["config"] != CONFIG:
+        raise ValueError("Сначала повторите аудит для актуальной конфигурации")
+    if "cache_format" not in inventory:
+        if not historical:
+            raise ValueError("Исторический кэш требует явного режима --historical-recipe")
+        if any("cache_recipe_sha256" in row for row in inventory["files"]):
+            raise ValueError("Исторический инвентарь содержит ключи нового рецепта")
+        return
+    if historical or inventory["cache_format"] != "a4-cache-v2":
+        raise ValueError("Режим не соответствует формату кэша")
+    expected = validate_cache_recipe(read_json(LOCAL / "cache-recipe.json"))
+    if inventory.get("cache_recipe_sha256") != expected or any(
+            row.get("cache_recipe_sha256") != expected for row in inventory["files"]):
+        raise ValueError("Инвентарь не соответствует подтверждённому рецепту кэша")
 
 
 def vector_digest(value: np.ndarray) -> str:
@@ -116,7 +213,9 @@ def chunk_ids(tokens: list[int], size: int = 512) -> list[list[int]]:
 class Encoder:
     """Замороженная модель; вычисляет последний токен и MRL-срез без обучения."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, manifest_path: Path = ROOT / "results/graph_a4/pilot.json"):
+        # Проверяем файлы до загрузки Transformers и до любого нового извлечения.
+        self.model_identity = verify_model_files(path, read_json(manifest_path))
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         import torch
         from transformers import AutoModel, AutoTokenizer
@@ -128,9 +227,9 @@ class Encoder:
         torch.use_deterministic_algorithms(True)
         torch.backends.cuda.matmul.allow_tf32 = False
         self.torch = torch
-        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, padding_side="left")
+        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, padding_side="left", trust_remote_code=False)
         self.model = AutoModel.from_pretrained(path, local_files_only=True, dtype=torch.float16,
-                                               attn_implementation="sdpa").eval().to("cuda")
+                                               attn_implementation="sdpa", trust_remote_code=False).eval().to("cuda")
         self.model.requires_grad_(False)
         self.load_seconds = None
 
@@ -250,12 +349,19 @@ def audit(cache: Path, *, transfer=False):
     print(json.dumps(summary, ensure_ascii=False), flush=True)
 
 
-def cached(encoder: Encoder, row: dict, *, refresh=False):
+def cached(encoder: Encoder | None, row: dict, *, refresh: bool = False, historical: bool = False):
+    """Проверяет запись кэша; старый формат доступен только в историческом режиме."""
+    recipe_hash = row.get("cache_recipe_sha256")
+    if recipe_hash is None:
+        if not historical:
+            raise ValueError("Исторический кэш требует явного режима --historical-recipe")
+    elif historical or recipe_hash != validate_cache_recipe(read_json(LOCAL / "cache-recipe.json")):
+        raise ValueError("Запись не соответствует новому рецепту кэша")
     directory = LOCAL / "vectors"
     directory.mkdir(exist_ok=True)
     if not {"key", "content_sha256", "path"}.issubset(row):
         raise ValueError("В инвентаре отсутствует ключ содержимого или путь файла")
-    expected_key = sha((row["content_sha256"] + json.dumps(CONFIG, sort_keys=True)).encode())
+    expected_key = cache_key(row["content_sha256"], recipe_hash)
     if row["key"] != expected_key:
         raise ValueError("Ключ файла не соответствует хешу содержимого и конфигурации")
     payload = Path(row["path"]).read_bytes()
@@ -272,25 +378,27 @@ def cached(encoder: Encoder, row: dict, *, refresh=False):
             raise ValueError("Повреждены метаданные кэша эмбеддингов")
         value_hash = vector_digest(value)
         if (info.get("content_sha256") != row["content_sha256"] or info.get("status") != "success"
-                or info.get("config_sha256") != config_digest()
+                or info.get("config_sha256") != config_digest(row)
                 or info.get("vector_sha256") not in (None, value_hash)):
             raise ValueError("Метаданные кэша не соответствуют содержимому и конфигурации")
-        # Older pilot sidecars predate vector checksums. The transfer ZIP CRC,
-        # source hash, config hash, shape, finiteness, and norm were checked before
-        # migration; subsequent reads also verify this stored vector checksum.
-        if info.get("vector_sha256") is None:
-            info["vector_sha256"] = value_hash
-            atomic_write_json(meta, info)
+        # Старые метаданные читаются без миграции: вычисленный сейчас SHA
+        # не доказывает происхождение исторического вектора.
+        if info.get("vector_sha256") is None and not historical:
+            raise ValueError("У нового вектора отсутствует сохранённая контрольная сумма")
         return value, {**info, "cache_hit": True}
     text, state = clean_text(payload)
     if state["status"] != "ready":
         return None, {**state, "chunks": 0, "tokens": 0, "processed_fraction": 0.0, "cache_hit": False}
+    if encoder is None:
+        raise FileNotFoundError("Нет завершённой записи кэша; проверка не выполняет извлечение")
+    if recipe_hash is not None and encoder.model_identity != read_json(LOCAL / "cache-recipe.json")["model"]:
+        raise ValueError("Энкодер не соответствует модели нового кэша")
     chunks = encoder.tokenize(text)
     begin = perf_counter()
     value = encoder.encode(chunks)
     info = {**state, "status": "success", "chunks": len(chunks), "tokens": sum(map(len, chunks)),
             "processed_fraction": 1.0, "encode_seconds": perf_counter() - begin,
-            "content_sha256": row["content_sha256"], "config_sha256": config_digest(),
+            "content_sha256": row["content_sha256"], "config_sha256": config_digest(row),
             "cache_hit": False}
     info["vector_sha256"] = vector_digest(value)
     atomic_save_npy(path, value)
@@ -319,7 +427,7 @@ def load_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int)
                 or not np.isfinite(value).all() or not np.isclose(np.linalg.norm(value), 1, atol=1e-5)
                 or info.get("status") != "success"
                 or info.get("content_sha256") != row["content_sha256"]
-                or info.get("config_sha256") != config_digest()
+                or info.get("config_sha256") != config_digest(row)
                 or info.get("chunk_index") != index or info.get("chunk_count") != chunk_count
                 or info.get("chunk_sha256") != chunk_fingerprint(tokens)
                 or info.get("vector_sha256") != vector_digest(value)):
@@ -334,7 +442,7 @@ def load_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int)
 def save_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int, value: np.ndarray) -> None:
     path = chunk_cache_path(row["key"], index)
     info = {"status": "success", "content_sha256": row["content_sha256"],
-            "config_sha256": config_digest(), "chunk_index": index, "chunk_count": chunk_count,
+            "config_sha256": config_digest(row), "chunk_index": index, "chunk_count": chunk_count,
             "chunk_sha256": chunk_fingerprint(tokens), "vector_sha256": vector_digest(value)}
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -445,10 +553,11 @@ def budget():
     print(json.dumps(info, ensure_ascii=False), flush=True)
 
 
-def extract(encoder: Encoder):
+def extract(encoder: Encoder, *, historical: bool = False):
     inventory = read_json(LOCAL / "inventory.json")
-    if inventory["config"] != CONFIG:
-        raise ValueError("Сначала повторите аудит для актуальной конфигурации")
+    validate_inventory(inventory, historical=historical)
+    if not historical and encoder.model_identity != read_json(LOCAL / "cache-recipe.json")["model"]:
+        raise ValueError("Энкодер не соответствует модели нового кэша")
     PUBLIC.mkdir(parents=True, exist_ok=True)
     # Общий порядок не зависит от исходов. Пакеты объединяют фрагменты разных
     # файлов; сортировка по длине уменьшает расход на паддинг.
@@ -458,7 +567,7 @@ def extract(encoder: Encoder):
     directory = LOCAL / "vectors"
     directory.mkdir(exist_ok=True)
     for key, row in sorted(unique.items()):
-        if sha((row["content_sha256"] + json.dumps(CONFIG, sort_keys=True)).encode()) != key:
+        if cache_key(row["content_sha256"], row.get("cache_recipe_sha256")) != key:
             raise ValueError("Неверный ключ инвентаря")
         payload = Path(row["path"]).read_bytes()
         if sha(payload) != row["content_sha256"]:
@@ -467,7 +576,7 @@ def extract(encoder: Encoder):
         meta = path.with_suffix(".json")
         if path.exists() and meta.exists():
             try:
-                _, info = cached(None, row)
+                _, info = cached(None, row, historical=historical)
                 if info["cache_hit"]:
                     for checkpoint in (LOCAL / "chunks" / key).glob("*.npz"):
                         checkpoint.unlink(missing_ok=True)
@@ -488,7 +597,9 @@ def extract(encoder: Encoder):
         for i, part in enumerate(tokens):
             if load_chunk_cache(row, i, part, len(tokens)) is None:
                 chunks.append((len(part), key, i, part))
-    chunks.sort(key=lambda item: item[:3])
+    # Идентификатор хранения v2 не меняет прежний порядок полного прохода:
+    # для сортировки остаётся ключ содержимого по исторической формуле.
+    chunks.sort(key=lambda item: (item[0], cache_key(pending[item[1]]["row"]["content_sha256"]), item[2]))
     print(f"Новых уникальных файлов: {len(pending)}, недостающих фрагментов: {len(chunks)}, "
           f"токенов: {sum(item[0] for item in chunks)}", flush=True)
     for start in range(0, len(chunks), CONFIG["batch_size"]):
@@ -517,7 +628,7 @@ def extract(encoder: Encoder):
         path = directory / (key + ".npy")
         info = {**item["state"], "status": "success", "chunks": len(tokens), "tokens": total,
                 "processed_fraction": 1.0, "encode_seconds": item["chunk_seconds"],
-                "content_sha256": row["content_sha256"], "config_sha256": config_digest(),
+                "content_sha256": row["content_sha256"], "config_sha256": config_digest(row),
                 "cache_hit": False, "vector_sha256": vector_digest(value)}
         atomic_save_npy(path, value)
         atomic_write_json(path.with_suffix(".json"), info)
@@ -533,7 +644,7 @@ def extract(encoder: Encoder):
     for i, (pid, rows) in enumerate(groups.items(), 1):
         vectors, available = [], []
         for row in rows:
-            vector, info = cached(encoder, row)
+            vector, info = cached(encoder, row, historical=historical)
             vectors.append(np.zeros(128, dtype=np.float32) if vector is None else vector)
             available.append(vector is not None)
             records.append({"project_id": pid, "position": row["position"], "loho": row["loho"], **info})
@@ -541,7 +652,8 @@ def extract(encoder: Encoder):
         temp = project_path.with_name(f".{project_path.name}.{os.getpid()}.tmp")
         try:
             with temp.open("wb") as stream:
-                np.savez_compressed(stream, embeddings=np.stack(vectors), available=np.array(available, dtype=bool))
+                metadata = {} if historical else {"file_keys": np.array([row["key"] for row in rows])}
+                np.savez_compressed(stream, embeddings=np.stack(vectors), available=np.array(available, dtype=bool), **metadata)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp, project_path)
@@ -567,10 +679,31 @@ def extract(encoder: Encoder):
 
 
 def main():
+    global LOCAL, PUBLIC
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("audit", "transfer", "pilot", "budget", "extract"))
+    parser.add_argument("mode", choices=("audit", "transfer", "pilot", "budget", "prepare", "extract"))
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--historical-recipe", action="store_true")
+    parser.add_argument("--workspace", type=Path, help="Отдельный каталог нового кэша внутри data/")
+    parser.add_argument("--inventory", type=Path, default=LOCAL / "inventory.json")
+    parser.add_argument("--model", type=Path, default=LOCAL / "model")
+    parser.add_argument("--model-manifest", type=Path, default=ROOT / "results/graph_a4/pilot.json")
     args = parser.parse_args()
+    if args.mode in ("audit", "transfer", "budget"):
+        if not args.historical_recipe or args.workspace is not None:
+            parser.error("Исторические команды требуют --historical-recipe и сохраняют прежние проверки SHA")
+    else:
+        if args.historical_recipe or args.workspace is None:
+            parser.error("Новое извлечение требует отдельный --workspace и подтверждённый рецепт v2")
+        workspace = args.workspace.resolve()
+        if not workspace.is_relative_to(ROOT / "data") or workspace == (ROOT / "data/graph_a4").resolve():
+            parser.error("Новый кэш должен находиться внутри data/, отдельно от исторического data/graph_a4")
+        if args.mode == "prepare":
+            prepare_cache(args.inventory, args.model, args.model_manifest, workspace)
+            print(f"Подготовлен отдельный кэш v2: {workspace}; исторические векторы не перенесены")
+            return
+        LOCAL, PUBLIC = workspace, workspace / "summaries"
+        validate_inventory(read_json(LOCAL / "inventory.json"), historical=False)
     if args.mode in ("audit", "transfer"):
         if args.cache is None:
             parser.error("Для аудита нужен путь --cache")
@@ -580,7 +713,7 @@ def main():
         budget()
         return
     begin = perf_counter()
-    encoder = Encoder(LOCAL / "model")
+    encoder = Encoder(args.model, args.model_manifest)
     encoder.load_seconds = perf_counter() - begin
     (pilot if args.mode == "pilot" else extract)(encoder)
 

@@ -13,11 +13,12 @@ from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 import torch
 
-from graph_exploratory import LR, THRESHOLD, make_plan, run_fold, write_json
+from graph_exploratory import ABLATION, CLASSICAL, NEURAL, LR, THRESHOLD, make_plan, run_fold, write_json
 from graph_exploratory_inputs import EXPECTED_COUNTS, LANGUAGES, ROOT, code_profile, digest, load_inputs, read_json
-from graph_exploratory_results import KEY, SPLIT_KEY, fold_metrics, write_results
+from graph_exploratory_results import KEY, SPLIT_KEY, fold_metrics, validate_predictions, write_results
 from graph_d2_symbols import MODELS, PROJECTION, load_symbols, run_symbol_fold
 from hackathon_ml.features.metadata import METADATA_FEATURES, encode_metadata_fold
+from experiment_recipe import build_recipe, validate_recipe
 
 SEVEN = {**EXPECTED_COUNTS, "madhacks": (8, 1), "madhacks-fall-2025": (20, 4),
          "pennapps-xxv": (11, 3), "treehacks-2024": (15, 1)}
@@ -60,6 +61,7 @@ def run_ablation(inputs, out):
                 predictions.extend((name, fold["heldout_event"], "fixed", split, pid, int(y), float(p))
                                    for pid, y, p in zip(frame.index, frame.is_winner, scores, strict=True))
     raw = pd.DataFrame(predictions, columns=SCORES)
+    validate_predictions(raw, inputs.folds, inputs.frame.is_winner, {name: ("fixed",) for name in ABLATIONS})
     folds = fold_metrics(raw, SPLIT_KEY, THRESHOLD)
     summary = folds.pivot(index=["model", "event"], columns="split", values="average_precision").groupby(level="model").mean()
     save(folds, out / "fold_metrics.csv")
@@ -77,8 +79,13 @@ def run_neural_series(inputs, config, out, symbols):
         else:
             run_symbol_fold(symbols, inputs.frame, fold, config, predictions, fits, losses)
     raw = pd.DataFrame(predictions, columns=SCORES)
+    expected_runs = {method: ("fixed",) for method in (CLASSICAL if symbols is None else ("dummy",))}
+    expected_runs.update({method: tuple(map(str, config["seeds"]))
+                          for method in ((*NEURAL, ABLATION) if symbols is None else ("pooling", "gin"))})
     write_results(out, raw, pd.DataFrame(fits, columns=["model", "event", "seed", "parameters", "fit_seconds", "lr_iterations"]),
-                  pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]), THRESHOLD)
+                  pd.DataFrame(losses, columns=["model", "event", "seed", "epoch", "train_bce"]), THRESHOLD,
+                  folds=inputs.folds, labels=inputs.frame.is_winner, expected_runs=expected_runs,
+                  test_only=(ABLATION,) if symbols is None else ())
     return raw
 
 
@@ -142,7 +149,10 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--freeze", action="store_true")
     mode.add_argument("--out", type=Path)
+    parser.add_argument("--historical-recipe", action="store_true")
     args = parser.parse_args()
+    if args.freeze and args.historical_recipe:
+        parser.error("Нельзя фиксировать новый запуск в историческом формате")
     if any(not p.resolve().is_relative_to(ROOT / "data") for p in (args.plan, args.out) if p is not None):
         parser.error("План и построчные прогнозы должны оставаться внутри игнорируемого data/")
     ablation = args.series == "ablation"
@@ -152,7 +162,9 @@ def main():
     with threadpool_limits(limits=1):
         inputs = load_inputs(args.protocol, args.a1, args.source, args.analytical, args.cache,
                              sensitivity_counts=SEVEN if args.series == "sensitivity" else None)
-        plan = {**make_plan(inputs, read_json(args.protocol)), "series": args.series}
+        plan = {**make_plan(inputs, read_json(args.protocol), historical=True), "series": args.series}
+        if not args.historical_recipe:
+            plan["computational_recipe"] = build_recipe("D2")
         symbols = None
         if args.series == "symbols":
             symbols, audit, signatures = load_symbols(inputs, args.protocol, args.cache)
@@ -167,12 +179,15 @@ def main():
             write_json(args.plan, plan)
             print(f"Серия {args.series} зафиксирована: {len(inputs.frame)} проектов, {len(inputs.folds)} событий. SHA-256: {digest(args.plan)}", flush=True)
             return
-        if read_json(args.plan) != plan:
+        saved = read_json(args.plan)
+        validate_recipe(saved, "D2", historical=args.historical_recipe)
+        if saved != plan:
             raise ValueError("Входы или настройки D2 изменились после фиксации плана")
         args.out.mkdir(parents=True)
         raw = run_ablation(inputs, args.out) if ablation else run_neural_series(inputs, config, args.out, symbols)
         print(verify(inputs, raw, args.out, ablation=ablation), flush=True)
         public = {k: v for k, v in plan.items() if k != "projection_sha256"}
+        public["recipe_format"] = "historical-v1-unverified" if args.historical_recipe else "computational-v2"
         public.update(plan_sha256=digest(args.plan), python=platform.python_version(),
                       versions={k: version(k) for k in ("numpy", "pandas", "scikit-learn", "torch", "torch-geometric", "matplotlib", "threadpoolctl")})
         write_json(args.out / "run.json", public)
