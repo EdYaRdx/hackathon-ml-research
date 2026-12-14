@@ -63,6 +63,11 @@ def main(*, historical: bool = False, local: Path | None = None):
     plan, inputs, _, semantics, quality, project_q, means = load_inputs(historical=historical)
     locked = read_json(LOCAL / "study-plan.json")
     validate_recipe(locked, "A4", historical=historical)
+    if (
+        not historical
+        and locked.get("batch_plan_sha256") != study.embeddings.load_batch_plan(LOCAL)["sha256"]
+    ):
+        raise ValueError("План корпусных батчей не соответствует зафиксированному A4")
     if digest(LOCAL / "study-plan.json") != read_json(PUBLIC / "run.json")["plan_sha256"]:
         raise ValueError("SHA-256 плана A4 не совпадает с опубликованным запуском")
     if locked["folds"] != plan["folds"]:

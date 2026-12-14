@@ -81,6 +81,9 @@ PAIRS = (
 
 @lru_cache(maxsize=1)
 def load_inputs(*, historical: bool = False):
+    if not historical:
+        # Freeze не должен подтверждать матрицы из неполного или чужого кэша.
+        embeddings.verify_project_cache(LOCAL)
     plan_path = ROOT / "data/graph_a3/plan-v1.json"
     plan = read_json(plan_path)
     if digest(plan_path) != read_json(ROOT / "results/graph_a3/model_run.json")["plan_sha256"]:
@@ -152,14 +155,7 @@ def load_inputs(*, historical: bool = False):
                     or data["file_keys"].tolist() != [row["key"] for row in rows]
                 ):
                     raise ValueError("Порядок эмбеддингов не совпадает с новым инвентарём")
-                for index, row in enumerate(rows):
-                    vector, _ = embeddings.cached(None, row, local=LOCAL)
-                    if (
-                        mask[index] != (vector is not None)
-                        or vector is not None
-                        and not np.array_equal(e[index], vector)
-                    ):
-                        raise ValueError("Проектная матрица не совпадает с новым пофайловым кэшем")
+                # Соответствие каждого вектора и маски уже проверено выше целиком.
         if (
             e.shape != (graphs.graphs[pid].num_nodes, 128)
             or mask.shape != (len(e),)
@@ -492,14 +488,14 @@ def main():
     mode.add_argument("--run", action="store_true")
     mode.add_argument("--describe", action="store_true")
     parser.add_argument("--historical-recipe", action="store_true")
-    parser.add_argument("--local", type=Path, help="Новый кэш v2, подготовленный экстрактором")
+    parser.add_argument("--local", type=Path, help="Новый кэш v3, подготовленный экстрактором")
     args = parser.parse_args()
     if args.historical_recipe:
         if args.freeze or args.describe or args.local is not None:
             parser.error("Исторический режим сохраняет прежний план и строгие проверки SHA")
     else:
         if args.local is None:
-            parser.error("Для нового A4 нужен отдельный --local с кэшем v2")
+            parser.error("Для нового A4 нужен отдельный --local с кэшем v3")
         LOCAL = args.local.resolve()
         if not LOCAL.is_relative_to(ROOT / "data") or LOCAL == (ROOT / "data/graph_a4").resolve():
             parser.error("Новый A4 должен находиться отдельно от исторического data/graph_a4")
@@ -543,6 +539,7 @@ def main():
     if not args.historical_recipe:
         locked["computational_recipe"] = build_recipe("A4")
         locked["cache_recipe_sha256"] = read_json(LOCAL / "inventory.json")["cache_recipe_sha256"]
+        locked["batch_plan_sha256"] = embeddings.load_batch_plan(LOCAL)["sha256"]
     path = LOCAL / "study-plan.json"
     if args.freeze:
         if path.exists():

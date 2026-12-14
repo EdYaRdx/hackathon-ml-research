@@ -19,9 +19,16 @@ from graph_a4_embeddings import (
     write_json,
 )
 
+from hackathon_ml.embedding_cache import verify_project_cache
 
-def verify(*, historical: bool = False) -> None:
+
+def verify(*, historical: bool = False, workspace: Path | None = None) -> None:
     """Сверяет строки проектных матриц с инвентарём, исходниками и кэшем."""
+    if workspace is not None:
+        if historical:
+            raise ValueError("Для v3 укажите только --workspace; исторический режим отдельный")
+        print(json.dumps(verify_project_cache(workspace.resolve()), ensure_ascii=False))
+        return
     inv = read_json(LOCAL / "inventory.json")
     if not historical or "cache_format" in inv:
         raise ValueError("Эта сверка пилота относится к историческому A4; нужен --historical-recipe")
@@ -131,5 +138,6 @@ def verify(*, historical: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--historical-recipe", action="store_true")
+    parser.add_argument("--workspace", type=Path, help="Проверить новый v3-кэш без извлечения и записи")
     arguments = parser.parse_args()
-    verify(historical=arguments.historical_recipe)
+    verify(historical=arguments.historical_recipe, workspace=arguments.workspace)

@@ -43,21 +43,32 @@ def validate_inventory(inventory: dict, *, historical: bool) -> None:
     cache.validate_inventory(inventory, historical=historical, local=LOCAL)
 
 
-def cached(encoder, row: dict, *, refresh: bool = False, historical: bool = False):
+def cached(
+    encoder,
+    row: dict,
+    *,
+    refresh: bool = False,
+    historical: bool = False,
+    batch_plan_sha256: str | None = None,
+):
     """Делегирует проверку кэша, сохраняя прежний интерфейс сценария."""
-    return cache.cached(encoder, row, refresh=refresh, historical=historical, local=LOCAL)
+    return cache.cached(
+        encoder, row, refresh=refresh, historical=historical, local=LOCAL, batch_plan_sha256=batch_plan_sha256
+    )
 
 
 def chunk_cache_path(key: str, index: int) -> Path:
     return cache.chunk_cache_path(key, index, local=LOCAL)
 
 
-def load_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int):
-    return cache.load_chunk_cache(row, index, tokens, chunk_count, local=LOCAL)
+def load_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int, **batch_context):
+    return cache.load_chunk_cache(row, index, tokens, chunk_count, local=LOCAL, **batch_context)
 
 
-def save_chunk_cache(row: dict, index: int, tokens: list[int], chunk_count: int, value: np.ndarray) -> None:
-    cache.save_chunk_cache(row, index, tokens, chunk_count, value, local=LOCAL)
+def save_chunk_cache(
+    row: dict, index: int, tokens: list[int], chunk_count: int, value: np.ndarray, **batch_context
+) -> None:
+    cache.save_chunk_cache(row, index, tokens, chunk_count, value, local=LOCAL, **batch_context)
 
 
 def sha(payload: bytes) -> str:
@@ -215,13 +226,35 @@ def audit(cache: Path, *, transfer=False):
 
 def pilot(encoder: Encoder):
     """Детерминированная выборка по хешам содержимого, без меток и событий."""
-    inventory = read_json(LOCAL / "inventory.json")["files"]
+    inventory = read_json(LOCAL / "inventory.json")
+    validate_inventory(inventory, historical=False)
+    if encoder.model_identity != read_json(LOCAL / "cache-recipe.json")["model"]:
+        raise ValueError("Энкодер не соответствует модели пилота")
+    PUBLIC.mkdir(parents=True, exist_ok=True)
+    inventory = inventory["files"]
     unique = {r["key"]: r for r in inventory if r["status"] == "ready"}
     selection = sorted(unique.values(), key=lambda r: sha(("a4-pilot:" + r["key"]).encode()))[:8]
     begin = perf_counter()
     examples, vector_checks = [], []
     for row in selection:
-        value, info = cached(encoder, row, refresh=True)
+        payload = Path(row["path"]).read_bytes()
+        if sha(payload) != row["content_sha256"]:
+            raise ValueError("Исходник изменился после аудита")
+        text, state = clean_text(payload)
+        if state["status"] != "ready":
+            raise ValueError("Файл пилота не соответствует инвентарю")
+        chunks = encoder.tokenize(text)
+        tick = perf_counter()
+        # Пилот измеряет пофайловое извлечение и никогда не публикует vectors/.
+        value = encoder.encode(chunks)
+        info = {
+            **state,
+            "status": "success",
+            "chunks": len(chunks),
+            "tokens": sum(map(len, chunks)),
+            "encode_seconds": perf_counter() - tick,
+            "processed_fraction": 1.0,
+        }
         examples.append({k: info[k] for k in ("chunks", "tokens", "encode_seconds", "status")})
         vector_checks.append(
             {
@@ -289,8 +322,7 @@ def pilot(encoder: Encoder):
         },
     }
     # Точные хеши файлов модели подтверждают локальный снимок фиксированной ревизии.
-    model_path = LOCAL / "model"
-    metrics["model_file_sha256"] = {p.name: sha(p.read_bytes()) for p in model_path.iterdir() if p.is_file()}
+    metrics["model_file_sha256"] = encoder.model_identity["files"].copy()
     write_json(PUBLIC / "pilot.json", metrics)
     print(json.dumps(metrics, ensure_ascii=False), flush=True)
 
@@ -361,7 +393,7 @@ def extract(encoder: Encoder, *, historical: bool = False):
             raise ValueError("Исходник изменился после аудита")
         path = directory / (key + ".npy")
         meta = path.with_suffix(".json")
-        if path.exists() and meta.exists():
+        if historical and path.exists() and meta.exists():
             try:
                 _, info = cached(None, row, historical=historical)
                 if info["cache_hit"]:
@@ -369,11 +401,11 @@ def extract(encoder: Encoder, *, historical: bool = False):
                         checkpoint.unlink(missing_ok=True)
                     continue
             except (EOFError, ValueError, KeyError, BadZipFile):
-                # Never consume a bad final entry; recover from validated chunk checkpoints.
+                # Повреждённую итоговую запись восстанавливаем из проверенных фрагментов.
                 path.unlink(missing_ok=True)
                 meta.unlink(missing_ok=True)
-        elif path.exists() or meta.exists():
-            # A crash between the two final-file renames leaves an uncommitted pair.
+        elif historical and (path.exists() or meta.exists()):
+            # Сбой между публикацией NPY и JSON оставляет незавершённую пару.
             path.unlink(missing_ok=True)
             meta.unlink(missing_ok=True)
         text, state = clean_text(payload)
@@ -382,11 +414,23 @@ def extract(encoder: Encoder, *, historical: bool = False):
             continue
         pending[key] = {"row": row, "tokens": tokens, "state": state, "chunk_seconds": 0.0}
         for i, part in enumerate(tokens):
-            if load_chunk_cache(row, i, part, len(tokens)) is None:
+            if not historical or load_chunk_cache(row, i, part, len(tokens)) is None:
                 chunks.append((len(part), key, i, part))
-    # Идентификатор хранения v2 не меняет прежний порядок полного прохода:
+    # Версия хранения не меняет прежний порядок полного прохода:
     # для сортировки остаётся ключ содержимого по исторической формуле.
     chunks.sort(key=lambda item: (item[0], cache_key(pending[item[1]]["row"]["content_sha256"]), item[2]))
+    plan_hash, completed, batch_contexts = None, set(), {}
+    if not historical:
+        document = cache.bind_batch_plan(LOCAL, chunks)
+        plan_hash = document["sha256"]
+        for key, row in unique.items():
+            try:
+                cached(None, row, batch_plan_sha256=plan_hash)
+                completed.add(key)
+            except (FileNotFoundError, EOFError, ValueError, KeyError, BadZipFile):
+                # Повреждённая запись восстанавливается только по корпусному плану.
+                (directory / (key + ".npy")).unlink(missing_ok=True)
+                (directory / (key + ".json")).unlink(missing_ok=True)
     print(
         f"Новых уникальных файлов: {len(pending)}, недостающих фрагментов: {len(chunks)}, "
         f"токенов: {sum(item[0] for item in chunks)}",
@@ -394,23 +438,46 @@ def extract(encoder: Encoder, *, historical: bool = False):
     )
     for start in range(0, len(chunks), CONFIG["batch_size"]):
         batch = chunks[start : start + CONFIG["batch_size"]]
+        if not historical:
+            entries = document["plan"]["batches"][start // CONFIG["batch_size"]]
+            context = {"batch_plan_sha256": plan_hash, "batch_sha256": cache.batch_fingerprint(entries)}
+            for _, key, index, _ in batch:
+                batch_contexts[key, index] = context
+            missing = any(
+                key not in completed
+                and load_chunk_cache(pending[key]["row"], index, part, len(pending[key]["tokens"]), **context)
+                is None
+                for _, key, index, part in batch
+            )
+            if not missing:
+                continue
+            # Даже один отсутствующий фрагмент требует того же полного батча:
+            # удалять готовых соседей из входа энкодера нельзя.
         tick = perf_counter()
         values = encoder.encode_chunks([item[3] for item in batch])
         elapsed = perf_counter() - tick
-        # Keep each completed chunk durable immediately, including when a later
-        # batch or process is interrupted.
+        # Сохраняем завершённый фрагмент сразу, чтобы пережить сбой следующего батча.
         for (_length, key, index, part), value in zip(batch, values, strict=True):
-            save_chunk_cache(pending[key]["row"], index, part, len(pending[key]["tokens"]), value)
+            save_chunk_cache(
+                pending[key]["row"],
+                index,
+                part,
+                len(pending[key]["tokens"]),
+                value,
+                **batch_contexts.get((key, index), {}),
+            )
             pending[key]["chunk_seconds"] += elapsed / len(batch)
         if start % (CONFIG["batch_size"] * 25) == 0:
             print(f"Фрагменты {start + len(batch)}/{len(chunks)}, {perf_counter() - begin:.1f} с", flush=True)
     for key, item in pending.items():
+        if not historical and key in completed:
+            continue
         row, tokens = item["row"], item["tokens"]
         total = sum(map(len, tokens))
         weighted = np.zeros(CONFIG["dimension"], dtype=np.float64)
-        # Match the original length-then-content-key-then-chunk-index reduction order.
+        # Сохраняем исторический порядок суммирования по длине и индексу фрагмента.
         for index, part in sorted(enumerate(tokens), key=lambda entry: (len(entry[1]), entry[0])):
-            vector = load_chunk_cache(row, index, part, len(tokens))
+            vector = load_chunk_cache(row, index, part, len(tokens), **batch_contexts.get((key, index), {}))
             if vector is None:
                 raise RuntimeError(f"Отсутствует контрольная точка фрагмента {key}:{index}")
             weighted += vector * len(part)
@@ -428,9 +495,11 @@ def extract(encoder: Encoder, *, historical: bool = False):
             "cache_hit": False,
             "vector_sha256": vector_digest(value),
         }
+        if not historical:
+            info.update(extraction_mode=cache.CORPUS_MODE, batch_plan_sha256=plan_hash)
         atomic_save_npy(path, value)
         atomic_write_json(path.with_suffix(".json"), info)
-        # The complete file vector is durable; chunk checkpoints can be reclaimed.
+        # Готовый вектор опубликован; его фрагменты больше не нужны.
         for index in range(len(tokens)):
             chunk_path = chunk_cache_path(key, index)
             chunk_path.unlink(missing_ok=True)
@@ -442,7 +511,9 @@ def extract(encoder: Encoder, *, historical: bool = False):
     for i, (pid, rows) in enumerate(groups.items(), 1):
         vectors, available = [], []
         for row in rows:
-            vector, info = cached(encoder, row, historical=historical)
+            vector, info = cached(
+                encoder if historical else None, row, historical=historical, batch_plan_sha256=plan_hash
+            )
             vectors.append(np.zeros(128, dtype=np.float32) if vector is None else vector)
             available.append(vector is not None)
             records.append({"project_id": pid, "position": row["position"], "loho": row["loho"], **info})
@@ -450,7 +521,15 @@ def extract(encoder: Encoder, *, historical: bool = False):
         temp = project_path.with_name(f".{project_path.name}.{os.getpid()}.tmp")
         try:
             with temp.open("wb") as stream:
-                metadata = {} if historical else {"file_keys": np.array([row["key"] for row in rows])}
+                metadata = (
+                    {}
+                    if historical
+                    else {
+                        "file_keys": np.array([row["key"] for row in rows]),
+                        "batch_plan_sha256": plan_hash,
+                        "cache_recipe_sha256": inventory["cache_recipe_sha256"],
+                    }
+                )
                 np.savez_compressed(
                     stream,
                     embeddings=np.stack(vectors),
@@ -476,6 +555,16 @@ def extract(encoder: Encoder, *, historical: bool = False):
     write_json(
         PUBLIC / "extraction.json",
         {
+            **(
+                {}
+                if historical
+                else {
+                    "cache_format": cache.CACHE_FORMAT,
+                    "extraction_mode": cache.CORPUS_MODE,
+                    "batch_plan_sha256": plan_hash,
+                    "cache_recipe_sha256": inventory["cache_recipe_sha256"],
+                }
+            ),
             "wall_seconds": perf_counter() - begin,
             "files": len(records),
             "projects": len(groups),
@@ -490,6 +579,11 @@ def extract(encoder: Encoder, *, historical: bool = False):
             "project_cache_bytes": sum(p.stat().st_size for p in (LOCAL / "projects").glob("*.npz")),
         },
     )
+
+    if not historical:
+        for key in unique:
+            for checkpoint in (LOCAL / "chunks" / key).glob("*.npz"):
+                checkpoint.unlink(missing_ok=True)
 
 
 def main():
@@ -514,9 +608,9 @@ def main():
             parser.error("Новый кэш должен находиться внутри data/, отдельно от исторического data/graph_a4")
         if args.mode == "prepare":
             prepare_cache(args.inventory, args.model, args.model_manifest, workspace)
-            print(f"Подготовлен отдельный кэш v2: {workspace}; исторические векторы не перенесены")
+            print(f"Подготовлен отдельный кэш v3: {workspace}; исторические векторы не перенесены")
             return
-        LOCAL, PUBLIC = workspace, workspace / "summaries"
+        LOCAL, PUBLIC = workspace, workspace / ("pilot" if args.mode == "pilot" else "summaries")
         validate_inventory(read_json(LOCAL / "inventory.json"), historical=False)
     if args.mode in ("audit", "transfer"):
         if args.cache is None:

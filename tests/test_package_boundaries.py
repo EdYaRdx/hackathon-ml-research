@@ -2,6 +2,8 @@
 
 import ast
 import hashlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,16 +42,59 @@ def test_paired_model_factory_keeps_inputs_weights_and_parameter_counts(width, p
     torch.testing.assert_close(gin(graph), pooling(graph), rtol=0, atol=0)
 
 
-def test_legacy_adapters_export_package_implementations():
-    from hackathon_ml import graph_analysis, graph_data, graph_syntax
-    from scripts import graph_a3, graph_a3_syntax, graphify_symbol_pyg, graphify_to_pyg
+@pytest.mark.integration
+@pytest.mark.parametrize("namespace", ["scripts.", ""])
+def test_legacy_adapters_export_package_implementations(tmp_path, namespace):
+    root = Path(__file__).resolve().parents[1]
+    code = """
+import importlib,sys
+from hackathon_ml import graph_analysis, graph_data, graph_syntax
+prefix=sys.argv[1]
+a3,syntax,symbols,files=[importlib.import_module(prefix+name) for name in
+    ('graph_a3','graph_a3_syntax','graphify_symbol_pyg','graphify_to_pyg')]
+assert files.build_file_graph is graph_data.build_file_graph
+assert files.FileFeatureScaler is graph_data.FileFeatureScaler
+assert symbols.symbol_graph is graph_data.symbol_graph
+assert syntax.measure_syntax is graph_syntax.measure_syntax
+assert a3.analyze is graph_analysis.analyze
+assert a3.eligible_at is graph_analysis.eligible_at
+"""
+    # Пути задаются самому подпроцессу; состояние pytest на них не влияет.
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "1",
+        "PYTHONPATH": os.pathsep.join(str(p) for p in (root, root / "src", root / "scripts")),
+    }
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code, namespace],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
-    assert graphify_to_pyg.build_file_graph is graph_data.build_file_graph
-    assert graphify_to_pyg.FileFeatureScaler is graph_data.FileFeatureScaler
-    assert graphify_symbol_pyg.symbol_graph is graph_data.symbol_graph
-    assert graph_a3_syntax.measure_syntax is graph_syntax.measure_syntax
-    assert graph_a3.analyze is graph_analysis.analyze
-    assert graph_a3.eligible_at is graph_analysis.eligible_at
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "script", ["scripts/graph_a3.py", "scripts/graph_a4_embeddings.py", "experiments/graph_a4_study.py"]
+)
+def test_scenario_help_works_in_a_fresh_process(tmp_path, script):
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(root / "src")}
+    result = subprocess.run(
+        [sys.executable, "-B", str(root / script), "--help"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "usage:" in result.stdout
 
 
 def test_recipe_dependencies_are_unique_and_cover_extracted_modules():
